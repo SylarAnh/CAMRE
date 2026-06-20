@@ -159,7 +159,7 @@ int main(int argc, char** argv) {
     listener_ptr = new tf::TransformListener;
 
     // Subscriber with TF message filter (ensures TF from scan frame -> target frame exists)
-    scan_sub_ptr = new message_filters::Subscriber<sensor_msgs::LaserScan>(nh, "scan", 5);
+    scan_sub_ptr = new message_filters::Subscriber<sensor_msgs::LaserScan>(nh, "filtered_scan", 5);
     scan_tf_filter_ptr = new tf::MessageFilter<sensor_msgs::LaserScan>(
         *scan_sub_ptr, *listener_ptr, name_space + "/base_link", 5
     );

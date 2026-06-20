@@ -544,7 +544,7 @@ public:
   ScanStarRegionNode() : tf_listener_(tf_buffer_) {
     ros::NodeHandle pnh("~");
     pnh.param("namespace", namespace_, std::string(""));
-    pnh.param("scan_topic", scan_topic_, std::string("/scan"));
+    pnh.param("scan_topic", scan_topic_, std::string("/filtered_scan"));
     pnh.param("fixed_frame", fixed_frame_, std::string("map"));
     pnh.param("base_frame", base_frame_, std::string("/base_link"));
     pnh.param("use_tf_center", use_tf_center_, true);

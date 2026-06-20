@@ -132,7 +132,7 @@ class SDFmap
     std::string robot_ns_;
     SDFmap(const ros::NodeHandle &nh){
       nh_ = nh;
-      std::string robot_ns_ = ros::names::parentNamespace(nh_.getNamespace()); 
+      robot_ns_ = ros::names::parentNamespace(nh_.getNamespace()); 
 
       // debug
       debug_maker = nh_.advertise<visualization_msgs::MarkerArray>(robot_ns_+"/SDFmap/debug",1);

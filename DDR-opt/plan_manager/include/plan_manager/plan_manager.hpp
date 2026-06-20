@@ -184,14 +184,14 @@
 //       robot_index_ = parseRobotIndex(robot_ns_);
 
 //       goal_sub_ = nh_.subscribe<geometry_msgs::PoseStamped>(robot_ns_ + "/move_base_simple/goal", 1, &PlanManager::goal_callback, this);
-//       current_state_sub_ = nh_.subscribe<nav_msgs::Odometry>(robot_ns_ + "/RosAria/odom", 10, &PlanManager::GeometryCallbackPose, this);
+//       current_state_sub_ = nh_.subscribe<nav_msgs::Odometry>(robot_ns_ + "/lidar/odometry_gt", 10, &PlanManager::GeometryCallbackPose, this);
 //       sub_target_temp_ = nh_.subscribe<std_msgs::Bool>(robot_ns_ + "/target_type", 10, &PlanManager::CallbackTT, this);
 //       sub_graph_emergency_ = nh_.subscribe<std_msgs::Bool>("/graph_emergency", 10, &PlanManager::CallbackGraphEmergency, this);
 
 //       for (int id = 1; id <= num_robots_; ++id) {
 //         if (id == robot_index_) continue;
 //         subs_other_robots_pose_by_id_[id] = nh_.subscribe<nav_msgs::Odometry>(
-//           "/robot_" + std::to_string(id) + "/RosAria/odom", 1,
+//           "/robot_" + std::to_string(id) + "/lidar/odometry_gt", 1,
 //           boost::bind(&PlanManager::otherrobotsCb, this, _1, id)
 //         );
 //       }
@@ -460,7 +460,7 @@
 //           if (id < 1 || id > num_robots_) continue;
 
 //           subs_connected_robots_pose_by_id_[id] = nh_.subscribe<nav_msgs::Odometry>(
-//             "/robot_" + std::to_string(id) + "/RosAria/odom", 1,
+//             "/robot_" + std::to_string(id) + "/lidar/odometry_gt", 1,
 //             boost::bind(&PlanManager::connectedrobotsCb, this, _1, id)
 //           );
 //           subs_connected_convexhulls_by_id_[id] = nh_.subscribe<std_msgs::Float32MultiArray>(
@@ -1224,18 +1224,19 @@ class PlanManager
       goal_sub_ = nh_.subscribe<geometry_msgs::PoseStamped>(
         robot_ns_ + "/move_base_simple/goal", 1, &PlanManager::goal_callback, this);
       current_state_sub_ = nh_.subscribe<nav_msgs::Odometry>(
-        robot_ns_ + "/RosAria/odom", 10, &PlanManager::GeometryCallbackPose, this);
+          robot_ns_ + "/lidar/odometry_gt", 10, &PlanManager::GeometryCallbackPose, this);
       sub_target_temp_ = nh_.subscribe<std_msgs::Bool>(
-        robot_ns_ + "/target_type", 10, &PlanManager::CallbackTT, this);
+          robot_ns_ + "/target_type", 10, &PlanManager::CallbackTT, this);
       sub_graph_emergency_ = nh_.subscribe<std_msgs::Bool>(
-        "/graph_emergency", 10, &PlanManager::CallbackGraphEmergency, this);
+          "/graph_emergency", 10, &PlanManager::CallbackGraphEmergency, this);
 
-      for (int id = 1; id <= num_robots_; ++id) {
-        if (id == robot_index_) continue;
+      for (int id = 1; id <= num_robots_; ++id)
+      {
+        if (id == robot_index_)
+          continue;
         subs_other_robots_pose_by_id_[id] = nh_.subscribe<nav_msgs::Odometry>(
-          "/robot_" + std::to_string(id) + "/RosAria/odom", 1,
-          boost::bind(&PlanManager::otherrobotsCb, this, _1, id)
-        );
+            "/robot_" + std::to_string(id) + "/lidar/odometry_gt", 1,
+            boost::bind(&PlanManager::otherrobotsCb, this, _1, id));
       }
 
       edges_sub_ = nh_.subscribe<std_msgs::Float32MultiArray>(
@@ -1288,7 +1289,9 @@ class PlanManager
       try
       {
         geometry_msgs::TransformStamped transformStamped;
-        transformStamped = tf_buffer.lookupTransform("map", msg->child_frame_id, msg->header.stamp);
+        // odom 的 child_frame_id 是裸名 "base_link"，TF 树里只有带前缀的 robot_N/base_link。
+        const std::string base_frame = "robot_" + std::to_string(robot_index_) + "/base_link";
+        transformStamped = tf_buffer.lookupTransform("map", base_frame, msg->header.stamp);
         const double x = transformStamped.transform.translation.x;
         const double y = transformStamped.transform.translation.y;
         const double yaw = tf::getYaw(transformStamped.transform.rotation);
@@ -1316,7 +1319,9 @@ class PlanManager
       try
       {
         geometry_msgs::TransformStamped transformStamped;
-        transformStamped = tf_buffer.lookupTransform("map", msg->child_frame_id, msg->header.stamp, ros::Duration(0.1));
+        // odom 的 child_frame_id 是裸名 "base_link"，按 robot_id 拼出带前缀的源帧。
+        const std::string base_frame = "robot_" + std::to_string(robot_id) + "/base_link";
+        transformStamped = tf_buffer.lookupTransform("map", base_frame, msg->header.stamp, ros::Duration(0.1));
         const double x = transformStamped.transform.translation.x;
         const double y = transformStamped.transform.translation.y;
 
@@ -1339,7 +1344,9 @@ class PlanManager
       try
       {
         geometry_msgs::TransformStamped transformStamped;
-        transformStamped = tf_buffer.lookupTransform("map", msg->child_frame_id, msg->header.stamp, ros::Duration(0.1));
+        // odom 的 child_frame_id 是裸名 "base_link"，按 robot_id 拼出带前缀的源帧。
+        const std::string base_frame = "robot_" + std::to_string(robot_id) + "/base_link";
+        transformStamped = tf_buffer.lookupTransform("map", base_frame, msg->header.stamp, ros::Duration(0.1));
         const double x = transformStamped.transform.translation.x;
         const double y = transformStamped.transform.translation.y;
         const double yaw = tf::getYaw(transformStamped.transform.rotation);
@@ -1458,9 +1465,8 @@ class PlanManager
           if (id < 1 || id > num_robots_) continue;
 
           subs_connected_robots_pose_by_id_[id] = nh_.subscribe<nav_msgs::Odometry>(
-            "/robot_" + std::to_string(id) + "/RosAria/odom", 1,
-            boost::bind(&PlanManager::connectedrobotsCb, this, _1, id)
-          );
+              "/robot_" + std::to_string(id) + "/lidar/odometry_gt", 1,
+              boost::bind(&PlanManager::connectedrobotsCb, this, _1, id));
           subs_connected_convexhulls_by_id_[id] = nh_.subscribe<std_msgs::Float32MultiArray>(
             "/robot_" + std::to_string(id) + "/vertices_convexhull", 1,
             boost::bind(&PlanManager::connectedconvexhullsCb, this, _1, id)

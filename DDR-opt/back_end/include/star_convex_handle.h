@@ -24,7 +24,9 @@ namespace star_convex_handle {
     public:
         StarConvexHandler(ros::NodeHandle& nh)
         {
-            sub_ = nh.subscribe("robot_1/vertices_convexhull", 10,
+            // nh 为 private handle (~)，其父命名空间即本机器人命名空间 /robot_N
+            std::string robot_ns = ros::names::parentNamespace(nh.getNamespace());
+            sub_ = nh.subscribe(robot_ns + "/vertices_convexhull", 10,
                                 &StarConvexHandler::starConvexConstraint, this);
             ros::param::get("/flip_radius", flipRadius);
             ros::param::get("/alpha_relax", alpha);

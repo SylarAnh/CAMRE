@@ -41,21 +41,14 @@
   <!-- <arg name="map_filename" value="$(find cure_planner)/maps/map.yaml" /> -->
 
   <group ns="$(arg robot1_name)">
-    <include file="/home/weijian/CURE1/src/CURE1/multi_slam_realm/launch/multi_connect_karto.launch"></include> 
+    <include file="$(find multi_slam_realm)/launch/multi_connect_karto.launch"></include>
   </group>
 
   <group ns="$(arg robot2_name)">
-    <include file="/home/weijian/CURE1/src/CURE1/multi_slam_realm/launch/multi_connect_karto.launch"></include> 
+    <include file="$(find multi_slam_realm)/launch/multi_connect_karto.launch"></include>
   </group>
 
-  <group ns="$(arg robot3_name)">
-    <include file="/home/weijian/CURE1/src/CURE1/multi_slam_realm/launch/multi_connect_karto.launch"></include> 
-  </group>
-
-  <group ns="$(arg robot4_name)">
-    <include file="/home/weijian/CURE1/src/CURE1/multi_slam_realm/launch/multi_connect_karto.launch"></include> 
-  </group>
-  <include file="/home/weijian/CURE1/src/CURE1/cure_planner/launch/graph_mst.launch"></include> 
+  <include file="$(find cure_planner)/launch/graph_mst.launch"></include>
 
   <!-- <include file="/home/weijian/CURE1/src/CURE1/cure_planner/launch/frontier_assigner.launch"></include>  -->
 

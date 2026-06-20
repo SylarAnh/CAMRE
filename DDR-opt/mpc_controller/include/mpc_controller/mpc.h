@@ -54,6 +54,7 @@ class MpcController{
     private:
         ros::NodeHandle nh_;
         std::string global_frame_;
+        std::string base_frame_;
         ros::Timer cmd_timer_;
         double cmd_timer_rate_;
         void CmdCallback(const ros::TimerEvent& event);

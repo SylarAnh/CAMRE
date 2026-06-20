@@ -32,6 +32,11 @@ University of Birmingham
 ## Installation
 
 ```bash
+# Install runtime dependencies found during setup/debugging
+sudo apt-get update
+sudo apt-get install -y ros-noetic-slam-gmapping
+python3 -m pip install --user 'nptyping<2'
+
 # Create a new workspace:
 mkdir -p ~/CAMRE/src
 cd ~/CAMRE/src
@@ -39,6 +44,7 @@ catkin_init_workspace
 
 # Clone the package into the workspace
 git clone git@github.com:HyPAIR/CAMRE.git
+```
 
 ## Quick Start
 ```bash

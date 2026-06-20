@@ -32,6 +32,12 @@ MpcController::MpcController(const ros::NodeHandle &nh){
 
     cmd_timer_ = nh_.createTimer(ros::Duration(1.0/cmd_timer_rate_),&MpcController::CmdCallback, this);
     global_frame_ = "map";
+    // odom 的 child_frame_id 是裸名 "base_link"，TF 树里只有带前缀的 robot_N/base_link，
+    // 这里按机器人命名空间拼出正确的源帧（robot_ns 形如 "/robot_1"，去掉前导斜杠）。
+    base_frame_ = robot_ns;
+    if (!base_frame_.empty() && base_frame_.front() == '/')
+        base_frame_.erase(0, 1);
+    base_frame_ += "/base_link";
 
     has_odom = false;
     receive_traj_ = false;
@@ -52,10 +58,10 @@ MpcController::MpcController(const ros::NodeHandle &nh){
 
     traj_sub_ = nh_.subscribe<carstatemsgs::Polynome>(robot_ns + "/traj", 1, &MpcController::TrajCallback, this);
     // odom_sub_ = nh_.subscribe<carstatemsgs::CarState>("odom", 1, &MpcController::OdomCallback, this);
-    vel_sub_ = nh_.subscribe<nav_msgs::Odometry>(robot_ns + "/RosAria/odom", 10, &MpcController::OdomCallbackPose, this);
+    vel_sub_ = nh_.subscribe<nav_msgs::Odometry>(robot_ns + "/lidar/odometry_gt", 10, &MpcController::OdomCallbackPose, this);
     sequence_pub_ = nh_.advertise<sensor_msgs::PointCloud2>("/mpc/sequence",1);
     cmd_pub_ = nh_.advertise<carstatemsgs::CarState>("cmd",1);
-    cmd_vel_pub_ = nh_.advertise<geometry_msgs::Twist>(robot_ns + "/RosAria/cmd_vel", 1000);
+    cmd_vel_pub_ = nh_.advertise<geometry_msgs::Twist>(robot_ns + "/mr1000_velocity_controller/cmd_vel", 1000);
 
     Ref_path_pub_ = nh_.advertise<nav_msgs::Path>("/mpc/Ref_path",10);
     cmd_path_pub_ = nh_.advertise<nav_msgs::Path>("/mpc/cmd_path",10);
@@ -104,7 +110,7 @@ void MpcController::OdomCallbackPose(const nav_msgs::Odometry::ConstPtr &msg){
     try
     {
         geometry_msgs::TransformStamped transformStamped;
-        transformStamped = tf_buffer.lookupTransform(global_frame_, msg->child_frame_id, msg->header.stamp, ros::Duration(0.1));
+        transformStamped = tf_buffer.lookupTransform(global_frame_, base_frame_, msg->header.stamp, ros::Duration(0.1));
         const double x = transformStamped.transform.translation.x;
         const double y = transformStamped.transform.translation.y;
         const double yaw = tf::getYaw(transformStamped.transform.rotation);

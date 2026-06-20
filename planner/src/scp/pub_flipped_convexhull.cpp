@@ -379,11 +379,11 @@ void modelStatesCallback(const gazebo_msgs::ModelStates::ConstPtr &msg)
     }
 }
 
-void publishPolygonMarker(const std::vector<Eigen::Vector2d> &vertices)
+void publishPolygonMarker(const std::vector<Eigen::Vector2d> &vertices, const ros::Time &stamp)
 {
     visualization_msgs::Marker marker;
     marker.header.frame_id = "map";
-    marker.header.stamp = ros::Time::now();
+    marker.header.stamp = stamp;
 
     marker.ns = "convexhull";
     marker.id = 0;
@@ -534,7 +534,7 @@ void ScanHandler(const sensor_msgs::LaserScan::ConstPtr &scan)
     // flipVertexDataArray.push_back(scan->intensities[0]);
     // flipVertexDataArray.push_back(scan->intensities[1]);
     // 创建 Float32MultiArray 消息
-    publishPolygonMarker(convex_vertices);
+    publishPolygonMarker(convex_vertices, scan->header.stamp);
     std_msgs::Float32MultiArray msg;
     msg.data = flipVertexDataArray;
     pubConvexhullVertices.publish(msg);

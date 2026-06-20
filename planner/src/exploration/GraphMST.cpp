@@ -49,9 +49,8 @@ public:
         subs_pose_.resize(num_robots_);
         for (int i = 0; i < num_robots_; ++i) {
             subs_pose_[i] = nh_.subscribe<nav_msgs::Odometry>(
-                "/robot_"+std::to_string(i+1)+"/RosAria/odom", 1,
-                boost::bind(&MSTFromPosesNode::poseCb, this, _1, i)
-            );
+                "/robot_" + std::to_string(i + 1) + "/lidar/odometry_gt", 1,
+                boost::bind(&MSTFromPosesNode::poseCb, this, _1, i));
         }
 
         subs_vertices_convexhull_.resize(num_robots_);
@@ -83,9 +82,10 @@ private:
         static tf2_ros::TransformListener tf_listener(tf_buffer);
         try
         {
-            has_pose_[idx] = true;
             geometry_msgs::TransformStamped transformStamped;
-            transformStamped = tf_buffer.lookupTransform("map", msg->child_frame_id, msg->header.stamp, ros::Duration(0.1));
+            // child_frame_id 是裸 "base_link"，缺命名空间前缀，TF 查不到；按机器人编号拼出带前缀的帧名
+            const std::string base_frame = "robot_" + std::to_string(idx + 1) + "/base_link";
+            transformStamped = tf_buffer.lookupTransform("map", base_frame, msg->header.stamp, ros::Duration(0.1));
             const double x = transformStamped.transform.translation.x;
             const double y = transformStamped.transform.translation.y;
             const double yaw = tf::getYaw(transformStamped.transform.rotation);
@@ -95,6 +95,7 @@ private:
             p.position.z = 0.0;
             p.orientation = tf::createQuaternionMsgFromYaw(yaw);
             poses_[idx] = p;
+            has_pose_[idx] = true;  // 仅在 TF 查询成功后才标记就绪，避免用原点位姿算连通性
         }
       catch (const tf::TransformException& ex)
       {

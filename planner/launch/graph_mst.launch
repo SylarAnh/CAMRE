@@ -6,9 +6,10 @@
   <arg name="enable_mst" default="true"/>
   <arg name="enable_record" default="false"/>
   <arg name="exp_suffix" default=""/>
+  <arg name="num_robots" default="2"/>
   <node pkg="cure_planner" type="graph_mst" name="graph_mst" output="screen">
     <!-- required -->
-    <param name="num_robots" value="4" />
+    <param name="num_robots" value="$(arg num_robots)" />
     <rosparam command="load" file="$(find cure_planner)/launch/param/clutter_env.yaml"/>
     <!-- <rosparam command="load" file="$(find connectivity_exploration)/param/forest.yaml"/> -->
     <param name="lambda_prefer" value="$(arg lambda_prefer)"/>

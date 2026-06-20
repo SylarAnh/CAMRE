@@ -102,6 +102,7 @@ FrontierAssigner::FrontierAssigner(ros::NodeHandle& nh, ros::NodeHandle& pnh)
     pnh.param("anchor_pause_K", anchor_pause_K_, 3);
     pnh.param("all_orange_relax_M", all_orange_relax_M_, 5);
     pnh.param("los_penalty", los_penalty_, 10.0);
+    pnh.param("single_robot_mode", single_robot_mode_, false);
     if (num_robot_ <= 0) {
         ROS_FATAL("FrontierAssigner: param '~num_robot' must be > 0");
         throw std::runtime_error("invalid num_robot");
@@ -178,7 +179,7 @@ FrontierAssigner::FrontierAssigner(ros::NodeHandle& nh, ros::NodeHandle& pnh)
 
     for (int i = 0; i < num_robot_; ++i) {
         pose_subs_[i] = nh_.subscribe<nav_msgs::Odometry>(
-            "/robot_" + std::to_string(i + 1) + "/RosAria/odom", 1,
+            "/robot_" + std::to_string(i + 1) + "/lidar/odometry_gt", 1,
             boost::bind(&FrontierAssigner::poseCb, this, _1, i));
 
         frontier_subs_[i] = nh_.subscribe<cure_planner::PointArray>(
@@ -218,7 +219,10 @@ void FrontierAssigner::poseCb(const nav_msgs::Odometry::ConstPtr& msg, int idx) 
     try {
         has_pose_[idx] = true;
         geometry_msgs::TransformStamped transformStamped;
-        transformStamped = tf_buffer.lookupTransform("map", msg->child_frame_id, msg->header.stamp, ros::Duration(0.1));
+        // odom 的 child_frame_id 是裸名 "base_link"，TF 树里只有带前缀的 robot_N/base_link，
+        // 这里按 idx 拼出正确的源帧（robot_1 .. robot_N），否则 lookup 永远失败。
+        const std::string base_frame = "robot_" + std::to_string(idx + 1) + "/base_link";
+        transformStamped = tf_buffer.lookupTransform("map", base_frame, msg->header.stamp, ros::Duration(0.1));
         const double x = transformStamped.transform.translation.x;
         const double y = transformStamped.transform.translation.y;
         const double yaw = tf::getYaw(transformStamped.transform.rotation);
@@ -1394,14 +1398,22 @@ frontiers.insert(frontiers.end(), far_frontiers.begin(), far_frontiers.end());
     }
 
     std::vector<int> row_to_col = HungarianMinCost::Solve(cost);
-    for (int i = 0; i < nR; ++i) {
-        int r = robots_rest[i];
-        int j = (i < (int)row_to_col.size()) ? row_to_col[i] : -1;
-        if (j >= 0 && j < nF) {
-            int k = frontier_rest[j];
-            if (isRobotForbidden(r, frontiers[k])) continue; // let it stay non-green this round
-            green_targets[r] = frontiers[k];
-            is_green[r] = true;
+    // In single-robot mode, skip assigning GREEN targets to the remaining robots:
+    // only the anchor (leader) keeps its target; everyone else falls through to ORANGE.
+    if (!single_robot_mode_)
+    {
+        for (int i = 0; i < nR; ++i)
+        {
+            int r = robots_rest[i];
+            int j = (i < (int)row_to_col.size()) ? row_to_col[i] : -1;
+            if (j >= 0 && j < nF)
+            {
+                int k = frontier_rest[j];
+                if (isRobotForbidden(r, frontiers[k]))
+                    continue; // let it stay non-green this round
+                green_targets[r] = frontiers[k];
+                is_green[r] = true;
+            }
         }
     }
 

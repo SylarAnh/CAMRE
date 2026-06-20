@@ -20,53 +20,6 @@
     </light>
     <model name='ground_plane'>
       <static>1</static>
-      <link name='Wall_split_y'>
-  <collision name='Wall_split_y_Collision'>
-    <geometry>
-      <box>
-        <size>1 100 2.5</size>
-      </box>
-    </geometry>
-    <pose>4.0 0 1.25 0 -0 0</pose>
-    <max_contacts>10</max_contacts>
-    <surface>
-      <contact>
-        <ode/>
-      </contact>
-      <bounce/>
-      <friction>
-        <torsional>
-          <ode/>
-        </torsional>
-        <ode/>
-      </friction>
-    </surface>
-  </collision>
-
-  <visual name='Wall_split_y_Visual'>
-    <pose>4.0 0 1.25 0 -0 0</pose>
-    <geometry>
-      <box>
-        <size>1 100 2.5</size>
-      </box>
-    </geometry>
-    <material>
-      <script>
-        <uri>file://media/materials/scripts/gazebo.material</uri>
-        <name>Gazebo/Grey</name>
-      </script>
-      <ambient>1 1 1 1</ambient>
-    </material>
-    <meta>
-      <layer>0</layer>
-    </meta>
-  </visual>
-
-  <pose>0 0 0 0 -0 0</pose>
-  <self_collide>0</self_collide>
-  <enable_wind>0</enable_wind>
-  <kinematic>0</kinematic>
-</link>
       <link name='link'>
         <collision name='collision'>
           <geometry>

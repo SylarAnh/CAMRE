@@ -121,7 +121,11 @@ void SDFmap::pointCloudCallback(const sensor_msgs::PointCloud2::ConstPtr &msg){
 
   // 2) 用 base_link 做机器人中心位姿；若失败则退化为传感器位姿
   try {
-    base_to_map = tf_buffer.lookupTransform("map", robot_ns_+"/base_link",
+    std::string base_frame = robot_ns_ + "/base_link";
+    if (!base_frame.empty() && base_frame.front() == '/') {
+      base_frame.erase(0, 1);
+    }
+    base_to_map = tf_buffer.lookupTransform("map", base_frame,
                                             msg->header.stamp, ros::Duration(0.05));
   } catch (tf2::TransformException &ex) {
     ROS_WARN_THROTTLE(1.0, "[SDFmap] map->base_link TF unavailable, fallback to sensor frame: %s", ex.what());

@@ -138,16 +138,15 @@ class PlanManager
       robot_ns_ = ros::names::parentNamespace(nh_.getNamespace()); 
       robot_index_ = robot_ns_[7] - '0';
       goal_sub_ = nh_.subscribe<geometry_msgs::PoseStamped>(robot_ns_ + "/move_base_simple/goal", 1, &PlanManager::goal_callback, this);
-      current_state_sub_ = nh_.subscribe<nav_msgs::Odometry>(robot_ns_ + "/RosAria/odom", 10, &PlanManager::GeometryCallbackPose, this);
+      current_state_sub_ = nh_.subscribe<nav_msgs::Odometry>(robot_ns_ + "/lidar/odometry_gt", 10, &PlanManager::GeometryCallbackPose, this);
       sub_target_temp_ = nh_.subscribe<std_msgs::Bool>(robot_ns_ + "/target_type", 10, &PlanManager::CallbackTT, this);
       sub_graph_emergency_ = nh_.subscribe<std_msgs::Bool>("/graph_emergency", 10, &PlanManager::CallbackGraphEmergency, this);
 
       for (int id = 1; id <= num_robots_; ++id) {
         if (id == robot_index_) continue;
         subs_other_robots_pose_by_id_[id] = nh_.subscribe<nav_msgs::Odometry>(
-          "/robot_"+std::to_string(id)+"/RosAria/odom", 1,
-          boost::bind(&PlanManager::otherrobotsCb, this, _1, id)
-        );
+            "/robot_" + std::to_string(id) + "/lidar/odometry_gt", 1,
+            boost::bind(&PlanManager::otherrobotsCb, this, _1, id));
       }
       
       edges_sub_ = nh_.subscribe<std_msgs::Float32MultiArray>("/mst_graph/edges", 1, &PlanManager::edgesCb, this);
@@ -378,9 +377,8 @@ class PlanManager
         for (int id : new_set) {
           if (old_set.count(id)) continue;
           subs_connected_robots_pose_by_id_[id] = nh_.subscribe<nav_msgs::Odometry>(
-            "/robot_"+std::to_string(id)+"/RosAria/odom", 1,
-            boost::bind(&PlanManager::connectedrobotsCb, this, _1, id)
-          );
+              "/robot_" + std::to_string(id) + "/lidar/odometry_gt", 1,
+              boost::bind(&PlanManager::connectedrobotsCb, this, _1, id));
           subs_connected_convexhulls_by_id_[id] = nh_.subscribe<std_msgs::Float32MultiArray>(
             "/robot_"+std::to_string(id)+"/vertices_convexhull", 1,
             boost::bind(&PlanManager::connectedconvexhullsCb, this, _1, id)

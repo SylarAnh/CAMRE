@@ -260,6 +260,12 @@ public:
 
     double los_penalty_{1000.0};
 
+    // single-robot assignment mode:
+    //   true  => only the anchor (leader) robot receives a GREEN exploration target;
+    //            all other robots stay passive (ORANGE, follow neighbors).
+    //   false => original multi-robot assignment (Hungarian G2 + motion-trend filter G3).
+    bool single_robot_mode_{false};
+
     void rememberAnchorTarget(const Vec2& p);
     bool nearAnyAnchorHistory(const Vec2& p) const;
     void pruneAnchorHistoryIfNeeded();

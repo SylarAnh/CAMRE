@@ -58,7 +58,14 @@ add_library(mpc_controller
 target_link_libraries(mpc
   OsqpEigen::OsqpEigen
   ${catkin_LIBRARIES}
-  libosqp.so  
-  libOsqpEigen.so 
-  # libqdldl.so 
+  libosqp.so
+  libOsqpEigen.so
+  # libqdldl.so
+)
+
+target_link_libraries(mpc_controller
+  OsqpEigen::OsqpEigen
+  ${catkin_LIBRARIES}
+  libosqp.so
+  libOsqpEigen.so
 )
