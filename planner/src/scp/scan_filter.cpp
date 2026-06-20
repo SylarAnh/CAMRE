@@ -3,7 +3,7 @@
  * @author weijian (wxz163@student.bham.ac.uk)
  * @brief This node has two functions:
  *      1) If a laser point hits on any robot (including itself), reset its range value as range_max
- *      2) STRICT MODE: publish filter_scan ONLY when TF from ALL other robots are available,
+ *      2) STRICT MODE: publish filtered_scan ONLY when TF from ALL other robots are available,
  *         to avoid missing robots being treated as obstacles.
  * @version 0.2
  * @date 2025-12-08
@@ -90,8 +90,8 @@ static void scanCallback(const sensor_msgs::LaserScan::ConstPtr& scan_in) {
     // 2) STRICT: publish only when we have ALL other robots transforms
     if (strict_all_tf_required && !all_ok) {
         ROS_WARN_THROTTLE(warn_throttle_sec,
-            "[scan_filter] Skip publishing filter_scan (got %d/%d other robots)",
-            got, need);
+                          "[scan_filter] Skip publishing filtered_scan (got %d/%d other robots)",
+                          got, need);
         return;
     }
 
@@ -166,7 +166,7 @@ int main(int argc, char** argv) {
     scan_tf_filter_ptr->registerCallback(boost::bind(scanCallback, _1));
 
     // Publisher
-    filtered_scan_pub = nh.advertise<sensor_msgs::LaserScan>("filter_scan", 10);
+    filtered_scan_pub = nh.advertise<sensor_msgs::LaserScan>("filtered_scan", 10);
 
     ros::spin();
 

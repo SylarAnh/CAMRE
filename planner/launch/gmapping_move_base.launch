@@ -40,7 +40,7 @@
     <param name="lasamplerange" value="0.005"/>
     <param name="lasamplestep" value="0.005"/>
     <param name="minimumScore" value="0.001"/>
-    <remap from="scan" to="filter_scan"/> 
+    <remap from="scan" to="filtered_scan"/> 
   </node>
 
   <!-- <node pkg="move_base" type="move_base" respawn="false" name="move_base" output="screen">
@@ -67,15 +67,15 @@
 
     <param name="global_costmap/robot_base_frame" value="$(arg namespace)/base_link"/>
     <param name="global_costmap/laser_scan_sensor/sensor_frame" value="$(arg namespace)/base_link"/>
-    <param name="global_costmap//topic" value="/$(arg namespace)/filter_scan"/>  
+    <param name="global_costmap//topic" value="/$(arg namespace)/filtered_scan"/>  
 
     <param name="global_costmap/global_frame" value="map"/>
     <param name="local_costmap/global_frame" value="map"/>
     
     <param name="local_costmap/robot_base_frame" value="$(arg namespace)/base_link"/>
     <param name="local_costmap/laser_scan_sensor/sensor_frame" value="$(arg namespace)/base_link"/>
-    <param name="local_costmap/laser_scan_sensor/topic" value="/$(arg namespace)/filter_scan"/>
-    <param name="local_costmap/obstacle_layer/laser_scan_sensor/topic" value="/$(arg namespace)/filter_scan"/>
+    <param name="local_costmap/laser_scan_sensor/topic" value="/$(arg namespace)/filtered_scan"/>
+    <param name="local_costmap/obstacle_layer/laser_scan_sensor/topic" value="/$(arg namespace)/filtered_scan"/>
   </node> -->
 
 </launch>

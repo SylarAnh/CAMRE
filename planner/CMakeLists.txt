@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.0.2)
+cmake_minimum_required(VERSION 3.5)
 
 project(cure_planner)
 
@@ -121,6 +121,9 @@ target_link_libraries(frontier_assigner_node frontier_assigner_lib
 add_executable(planner_scan_filter src/scp/scan_filter.cpp)
 set_target_properties(planner_scan_filter PROPERTIES OUTPUT_NAME scan_filter)
 target_link_libraries(planner_scan_filter ${catkin_LIBRARIES})
+
+add_executable(deterministic_mapping src/scp/deterministic_mapping.cpp)
+target_link_libraries(deterministic_mapping ${catkin_LIBRARIES})
 
 add_executable(pub_flipped_convexhull src/scp/pub_flipped_convexhull.cpp)
 target_link_libraries(pub_flipped_convexhull ${catkin_LIBRARIES} ${OpenCV_LIBS})

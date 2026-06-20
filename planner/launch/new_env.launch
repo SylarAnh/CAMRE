@@ -67,17 +67,18 @@
       <param name="distance_threshold" value="1.0"/>
     </node>
 
-    <!-- cure: filtered_scan -> filter_scan -->
-    <node pkg="cure_planner" type="scan_filter" name="scan_filter">
+    <!-- 确定性建图：用真值 TF 把 filtered_scan 光线投射进栅格，发 /<ns>/map -->
+    <!-- 替代 gmapping：仿真里位姿是真值，无需 scan-match 重定位（会在对称几何下漂移） -->
+    <node pkg="cure_planner" type="deterministic_mapping" name="deterministic_mapping" output="screen">
       <param name="namespace" value="$(arg robot1_name)"/>
-      <param name="robot_number" value="$(arg num_robots)"/>
-      <param name="strict_all_tf_required" value="false"/>
+      <param name="map_frame" value="$(arg robot1_name)/map"/>
+      <param name="origin_x" value="-20.0"/>
+      <param name="origin_y" value="-20.0"/>
+      <param name="width" value="400"/>
+      <param name="height" value="400"/>
+      <param name="resolution" value="0.1"/>
+      <param name="max_use_range" value="15.0"/>
     </node>
-
-    <!-- cure: SLAM (scan->filter_scan), 产 /<ns>/map -->
-    <include file="$(find cure_planner)/launch/gmapping_move_base.launch">
-      <arg name="namespace" value="$(arg robot1_name)"/>
-    </include>
 
     <node pkg="cure_planner" type="pub_flipped_convexhull" name="pub_flipped_convexhull" output="screen">
       <param name="namespace" value="$(arg robot1_name)"/>
@@ -103,14 +104,16 @@
       <param name="name_space" value="$(arg robot2_name)"/>
       <param name="distance_threshold" value="1.0"/>
     </node>
-    <node pkg="cure_planner" type="scan_filter" name="scan_filter">
+    <node pkg="cure_planner" type="deterministic_mapping" name="deterministic_mapping" output="screen">
       <param name="namespace" value="$(arg robot2_name)"/>
-      <param name="robot_number" value="$(arg num_robots)"/>
-      <param name="strict_all_tf_required" value="false"/>
+      <param name="map_frame" value="$(arg robot2_name)/map"/>
+      <param name="origin_x" value="-20.0"/>
+      <param name="origin_y" value="-20.0"/>
+      <param name="width" value="400"/>
+      <param name="height" value="400"/>
+      <param name="resolution" value="0.1"/>
+      <param name="max_use_range" value="15.0"/>
     </node>
-    <include file="$(find cure_planner)/launch/gmapping_move_base.launch">
-      <arg name="namespace" value="$(arg robot2_name)"/>
-    </include>
     <node pkg="cure_planner" type="pub_flipped_convexhull" name="pub_flipped_convexhull" output="screen">
       <param name="namespace" value="$(arg robot2_name)"/>
       <param name="color_r" value="0.757"/>
@@ -118,8 +121,6 @@
       <param name="color_b" value="0.969"/>
     </node>
   </group>
-
-  <!-- ===================== 全局算法 + TF (保持不变) ===================== -->
   <node pkg="cure_planner" type="merge_map" name="merge_map" output="screen">
     <param name="n_robot" value="$(arg num_robots)"/>
     <param name="robot_id" value="2"/>
@@ -135,7 +136,6 @@
   <node pkg="tf2_ros" type="static_transform_publisher" name="static_tf_pub_map_to_odom2" args="0 0 0 0 0 0 robot_2/map robot_2/odom"/>
 
   <node pkg="rviz" type="rviz" name="rviz" args="-d $(find cure_planner)/launch/three_robot.rviz">
-    <!-- <remap from="move_base_simple/goal" to="robot_1/move_base_simple/goal"/> -->
   </node>
 
 </launch>

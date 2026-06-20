@@ -28,7 +28,7 @@ Panels:
   - Class: rviz/Time
     Name: Time
     SyncMode: 0
-    SyncSource: PointCloud2
+    SyncSource: LaserScan
 Preferences:
   PromptSaveOnExit: true
 Toolbars:
@@ -212,12 +212,12 @@ Visualization Manager:
       Class: rviz/Map
       Color Scheme: map
       Draw Behind: true
-      Enabled: false
+      Enabled: true
       Name: Map
       Topic: /map
       Unreliable: false
       Use Timestamp: false
-      Value: false
+      Value: true
     - Alpha: 0.5
       Class: rviz/Map
       Color Scheme: costmap
@@ -232,12 +232,12 @@ Visualization Manager:
       Class: rviz/Map
       Color Scheme: costmap
       Draw Behind: false
-      Enabled: false
+      Enabled: true
       Name: Map
-      Topic: /robot_2/move_base/local_costmap/costmap
+      Topic: /robot_2/map
       Unreliable: false
       Use Timestamp: false
-      Value: false
+      Value: true
     - Alpha: 0.5
       Class: rviz/Map
       Color Scheme: costmap
@@ -792,7 +792,7 @@ Visualization Manager:
       Size (Pixels): 3
       Size (m): 0.10000000149011612
       Style: Flat Squares
-      Topic: /robot_1/filter_scan
+      Topic: /robot_1/filtered_scan
       Unreliable: false
       Use Fixed Frame: true
       Use rainbow: true
@@ -820,7 +820,7 @@ Visualization Manager:
       Size (Pixels): 3
       Size (m): 0.10000000149011612
       Style: Flat Squares
-      Topic: /robot_2/filter_scan
+      Topic: /robot_2/filtered_scan
       Unreliable: false
       Use Fixed Frame: true
       Use rainbow: true
@@ -848,7 +848,7 @@ Visualization Manager:
       Size (Pixels): 3
       Size (m): 0.10000000149011612
       Style: Flat Squares
-      Topic: /robot_3/filter_scan
+      Topic: /robot_3/filtered_scan
       Unreliable: false
       Use Fixed Frame: true
       Use rainbow: true
@@ -876,7 +876,7 @@ Visualization Manager:
       Size (Pixels): 3
       Size (m): 0.10000000149011612
       Style: Flat Squares
-      Topic: /robot_4/filter_scan
+      Topic: /robot_4/filtered_scan
       Unreliable: false
       Use Fixed Frame: true
       Use rainbow: true
@@ -1158,7 +1158,7 @@ Visualization Manager:
   Views:
     Current:
       Class: rviz/Orbit
-      Distance: 28.255863189697266
+      Distance: 27.969009399414062
       Enable Stereo Rendering:
         Stereo Eye Separation: 0.05999999865889549
         Stereo Focal Distance: 1
@@ -1166,17 +1166,17 @@ Visualization Manager:
         Value: false
       Field of View: 0.7853981852531433
       Focal Point:
-        X: -1.5042604207992554
-        Y: 1.3894091844558716
-        Z: -0.018618060275912285
+        X: -1.3394224643707275
+        Y: 0.4458722472190857
+        Z: 0.9394715428352356
       Focal Shape Fixed Size: true
       Focal Shape Size: 0.05000000074505806
       Invert Z Axis: false
       Name: Current View
       Near Clip Distance: 0.009999999776482582
-      Pitch: 1.4047960042953491
+      Pitch: 1.45979642868042
       Target Frame: <Fixed Frame>
-      Yaw: 4.699978351593018
+      Yaw: 4.554976463317871
     Saved: ~
 Window Geometry:
   Displays:
@@ -1194,5 +1194,5 @@ Window Geometry:
   Views:
     collapsed: true
   Width: 1848
-  X: 641
+  X: 626
   Y: 27

@@ -188,7 +188,7 @@ SlamKarto::SlamKarto() :
 
     for (int i = 0; i < robot_number_; i++) {
         std::string robot_name = "robot_" + std::to_string(i+1);
-        scan_filter_subs[i] = new message_filters::Subscriber<sensor_msgs::LaserScan>(node_, robot_name + "/filter_scan", 5);
+        scan_filter_subs[i] = new message_filters::Subscriber<sensor_msgs::LaserScan>(node_, robot_name + "/filtered_scan", 5);
         scan_filters[i] = new tf::MessageFilter<sensor_msgs::LaserScan>(*(scan_filter_subs[i]), tf_, robot_name + "/sensor_laser", 5);
         scan_filters[i]->registerCallback(boost::bind(&SlamKarto::laserCallback, this, _1));
     }
