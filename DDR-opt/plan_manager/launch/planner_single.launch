@@ -1,7 +1,7 @@
 <launch> 
   <!-- Whether the start and end points are fixed -->
   <!-- <arg name="namespace"/>  -->
-  <arg name="num_robots" value="3"/> 
+  <arg name="num_robots" value="2"/> 
   <arg name="if_fix_final_" value="false"/> 
   <!-- <arg name="if_fix_final_" value="true"/> -->
   <arg name="start_x_" value="-9.0"/>

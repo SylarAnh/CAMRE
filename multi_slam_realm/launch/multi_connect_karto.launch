@@ -4,7 +4,7 @@ Launch file for running the multirobot simulation on gazebo
 
 <!-- Launches Kobuki Gazebo simulation in an empty world -->
 <launch>
-    <arg name="num_robots" default="4"/>
+    <arg name="num_robots" default="2"/>
     <param name="num_robots" value="$(arg num_robots)"/>
     <!-- <node pkg="multi_slam_realm" type="multi_slam_karto" name="multi_slam_karto" output="screen">
         <param name="map_update_interval" value="1"/>    	

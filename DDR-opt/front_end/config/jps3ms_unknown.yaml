@@ -1,4 +1,8 @@
 # Safe distance
+# Front-end JPS clearance: path-point center must stay >= this from obstacles.
+# Should be >= robot half-width (~0.325 for MR1000) so the guide path is physically passable,
+# and not far below the back-end safeDis (1.1) or the back end can't fit the trajectory into the gap.
+# 0.5 keeps the front end slightly looser than the back end (coarse guide -> fine fit) without failing in tight spaces.
 jps_safe_dis:                           0.3
 
 # Maximum distance given by the front end

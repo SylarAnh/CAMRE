@@ -1,10 +1,16 @@
 <launch> 
   <!-- Whether the start and end points are fixed -->
   <!-- <arg name="namespace"/>  -->
-  <arg name="num_robots" value="4"/> 
+  <!-- Must match the number of robots actually spawned by the simulator (new_env.launch / graph_mst.launch = 2). -->
+  <!-- If this is larger than the real count, other_ready never becomes true (poses for the phantom ids never arrive), -->
+  <!-- so set_other_robots_states() is skipped and the inter-robot avoidance loop in optimizer.cpp runs zero times -> no avoidance. -->
+  <arg name="num_robots" value="2"/>
   <arg name="los_margin" value="1.0"/>
-  <arg name="alpha" value="0.25"/>
-  <arg name="sd_threshold" value="0.2"/>
+  <!-- scale_down = 1 - exp(-alpha*min_los), floored at sd_threshold; actual speed cap = max_vel*scale_down -->
+  <!-- alpha 0.25 -> 0.6: at min_los~2 scale rises from 0.39 to ~0.70, so MR1000 isn't throttled to a crawl during normal multi-robot maneuvers -->
+  <arg name="alpha" value="0.6"/>
+  <!-- sd_threshold 0.2 -> 0.5: raise speed floor from 0.14 m/s to 0.35 m/s (max_vel 0.7 * 0.5) so it never stalls -->
+  <arg name="sd_threshold" value="0.5"/>
 
   <arg name="if_fix_final_" value="false"/> 
   <!-- <arg name="if_fix_final_" value="true"/> -->

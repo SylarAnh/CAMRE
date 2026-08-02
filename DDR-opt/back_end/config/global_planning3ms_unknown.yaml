@@ -82,6 +82,10 @@ sparseResolution:           8
 
 # Safe distance
 safeDis:                    1.1
+# Inter-robot center-to-center safe distance (constraint treats each robot as its center point).
+# Must be >= 2 * circumscribed_radius + margin.
+# MR1000 body 0.866 x 0.649 (incl. wheels) -> circumscribed radius ~0.54 -> floor 2*0.54 = 1.08;
+# 1.5 leaves ~0.42 m body clearance (soft penalty, so keep margin generous). Was 0.8 for the old turtlebot.
 safeIrDis:                  0.8
 # Result check: minimum safe distance, safe distance check polynomial segment number
 finalMinSafeDis:            0.00

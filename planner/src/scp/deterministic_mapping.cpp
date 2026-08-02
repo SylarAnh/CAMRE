@@ -129,32 +129,23 @@ static void scanCallback(const sensor_msgs::LaserScan::ConstPtr& scan) {
         const float r = scan->ranges[i];
         const float ang = scan->angle_min + (float)i * scan->angle_increment;
 
-        bool is_hit;
-        double use_r;
-        if (!std::isfinite(r) || r > max_use_range) {
-            // No return (or robot-masked beam set to 2*range_max): free out to max range.
-            is_hit = false;
-            use_r  = max_use_range;
-        } else if (r < min_use_range) {
+        // Only beams with a valid return inside the sensing range update the grid.
+        // inf / NaN / out-of-range beams are NOT ray-cast at all: the space they would
+        // sweep stays unknown (e.g. the cone behind an occluding robot, or open space
+        // beyond max range). We never clear free / mark occupied outside the visible range.
+        if (!std::isfinite(r) || r > max_use_range || r < min_use_range) {
             continue;
-        } else {
-            is_hit = true;
-            use_r  = r;
         }
 
         // Endpoint in sensor frame, then into map frame (keep z from sensor height; planar grid).
-        const tf::Vector3 p_sensor(use_r * std::cos(ang), use_r * std::sin(ang), 0.0);
+        const tf::Vector3 p_sensor(r * std::cos(ang), r * std::sin(ang), 0.0);
         const tf::Vector3 p_map = tf_ms * p_sensor;
 
         const int e_gx = worldToCellX(p_map.getX());
         const int e_gy = worldToCellY(p_map.getY());
 
         rayFree(s_gx, s_gy, e_gx, e_gy);
-        if (is_hit) {
-            updateCell(e_gx, e_gy, l_occ);
-        } else {
-            updateCell(e_gx, e_gy, l_free);
-        }
+        updateCell(e_gx, e_gy, l_occ);
     }
 }
 
@@ -201,10 +192,10 @@ int main(int argc, char** argv) {
     pnh.param<std::string>("map_frame", map_frame, name_space + "/map");
 
     pnh.param("resolution", resolution, 0.1);
-    pnh.param("origin_x",   origin_x,   -20.0);
-    pnh.param("origin_y",   origin_y,   -20.0);
-    pnh.param("width",      grid_w,     400);
-    pnh.param("height",     grid_h,     400);
+    pnh.param("origin_x", origin_x, -50.0);
+    pnh.param("origin_y", origin_y, -50.0);
+    pnh.param("width", grid_w, 1000);
+    pnh.param("height", grid_h, 1000);
 
     pnh.param("max_use_range", max_use_range, 15.0);
     pnh.param("min_use_range", min_use_range, 0.10);

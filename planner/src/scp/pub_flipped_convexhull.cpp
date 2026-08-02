@@ -124,12 +124,12 @@ std::vector<cv::Point2f> interpolatePoints(const cv::Point2f &pt1, const cv::Poi
     return points;
 }
 
-void visualizeAugmentedPointCloud(const std::vector<Eigen::Vector2f> &data)
+void visualizeAugmentedPointCloud(const std::vector<Eigen::Vector2f> &data, const ros::Time &stamp)
 {
     visualization_msgs::Marker pointMarker1;
     pointMarker1.header.frame_id = name_space + "/base_link";
 
-    pointMarker1.header.stamp = ros::Time::now();
+    pointMarker1.header.stamp = stamp;
     pointMarker1.ns = "points";
     pointMarker1.id = 3;
     pointMarker1.type = visualization_msgs::Marker::POINTS;
@@ -152,11 +152,11 @@ void visualizeAugmentedPointCloud(const std::vector<Eigen::Vector2f> &data)
     pubAugmentPoints.publish(pointMarker1);
 }
 
-void visualizeVisibleRegionVertices(const std::vector<cv::Point2f> &vertexData)
+void visualizeVisibleRegionVertices(const std::vector<cv::Point2f> &vertexData, const ros::Time &stamp)
 {
     visualization_msgs::Marker pointMarker;
     pointMarker.header.frame_id = name_space + "/base_link";
-    pointMarker.header.stamp = ros::Time::now();
+    pointMarker.header.stamp = stamp;
     pointMarker.ns = "points";
     pointMarker.id = 0;
     pointMarker.type = visualization_msgs::Marker::POINTS;
@@ -179,11 +179,11 @@ void visualizeVisibleRegionVertices(const std::vector<cv::Point2f> &vertexData)
     pubScpVertices.publish(pointMarker);
 }
 
-void visualizeVisibleRegionBoundary(const std::vector<cv::Point2f> &flipVertexData)
+void visualizeVisibleRegionBoundary(const std::vector<cv::Point2f> &flipVertexData, const ros::Time &stamp)
 {
     visualization_msgs::Marker lineMarker;
     lineMarker.header.frame_id = name_space + "/base_link";
-    lineMarker.header.stamp = ros::Time::now();
+    lineMarker.header.stamp = stamp;
     lineMarker.ns = "lines";
     lineMarker.id = 1;
     lineMarker.type = visualization_msgs::Marker::LINE_STRIP;
@@ -247,12 +247,12 @@ void visualizeVisibleRegionBoundary(const std::vector<cv::Point2f> &flipVertexDa
     pubScpBoundary.publish(lineMarker);
 }
 
-void visualizeTestPoints(const cv::Point2f &testPoint, const cv::Point2f &flipTestPoint)
+void visualizeTestPoints(const cv::Point2f &testPoint, const cv::Point2f &flipTestPoint, const ros::Time &stamp)
 {
     // 可视化testPoint和flipTestPoint到base_laser_link坐标系下
     visualization_msgs::Marker testMarker;
     testMarker.header.frame_id = name_space + "/base_link";
-    testMarker.header.stamp = ros::Time::now();
+    testMarker.header.stamp = stamp;
     testMarker.ns = "points";
     testMarker.id = 10;
     testMarker.type = visualization_msgs::Marker::POINTS;
@@ -285,7 +285,7 @@ void visualizeTestPoints(const cv::Point2f &testPoint, const cv::Point2f &flipTe
  * @param vertexData the list of raw laser points that corresponds to vertices of the flipped convexhull
  * @param flippedConvexVertex the list of vertices of the flipped convexhull
  */
-void fromDataToSCP(std::vector<Eigen::Vector2f> &rawPoints, std::vector<cv::Point2f> &vertexData, std::vector<cv::Point2f> &flippedConvexVertex)
+void fromDataToSCP(std::vector<Eigen::Vector2f> &rawPoints, std::vector<cv::Point2f> &vertexData, std::vector<cv::Point2f> &flippedConvexVertex, const ros::Time &stamp)
 {
     // Flip all data in the original pointcloud,翻转后，最外部的点，对应翻转前距离原点最近的点
     std::vector<cv::Point2f> flipData(rawPoints.size(), cv::Point2f(0, 0)); // flipData里面包含了(0, 0)
@@ -310,7 +310,7 @@ void fromDataToSCP(std::vector<Eigen::Vector2f> &rawPoints, std::vector<cv::Poin
     // Visualize flipped points
     visualization_msgs::Marker pointMarker;
     pointMarker.header.frame_id = name_space + "/base_link";
-    pointMarker.header.stamp = ros::Time::now();
+    pointMarker.header.stamp = stamp;
     pointMarker.ns = "points";
     pointMarker.id = 2;
     pointMarker.type = visualization_msgs::Marker::POINTS;
@@ -334,7 +334,7 @@ void fromDataToSCP(std::vector<Eigen::Vector2f> &rawPoints, std::vector<cv::Poin
     // Visualize flipped convexHull
     visualization_msgs::Marker lineMarker;
     lineMarker.header.frame_id = name_space + "/base_link";
-    lineMarker.header.stamp = ros::Time::now();
+    lineMarker.header.stamp = stamp;
     lineMarker.ns = "lines";
     lineMarker.id = 33;
     lineMarker.type = visualization_msgs::Marker::LINE_STRIP;
@@ -451,12 +451,12 @@ void ScanHandler(const sensor_msgs::LaserScan::ConstPtr &scan)
 
     std::vector<cv::Point2f> vertexData;
     std::vector<cv::Point2f> flipVertexData;
-    fromDataToSCP(data, vertexData, flipVertexData);
+    fromDataToSCP(data, vertexData, flipVertexData, scan->header.stamp);
 
     // Visualization of the flipped points
-    visualizeAugmentedPointCloud(data);
-    visualizeVisibleRegionVertices(vertexData);
-    visualizeVisibleRegionBoundary(flipVertexData);
+    visualizeAugmentedPointCloud(data, scan->header.stamp);
+    visualizeVisibleRegionVertices(vertexData, scan->header.stamp);
+    visualizeVisibleRegionBoundary(flipVertexData, scan->header.stamp);
 
     // testPoint is in odom frame; SCP constraints are in master robot's local frame
     // if (name_space == "robot_1")
@@ -486,7 +486,7 @@ void ScanHandler(const sensor_msgs::LaserScan::ConstPtr &scan)
     //     }
     //     cv::Point2f testPointLocal{testPointInBaselink.point.x, testPointInBaselink.point.y};
     //     cv::Point2f flipTestPoint = sphericalFlipping(testPointLocal, flipRadius);
-    //     visualizeTestPoints(testPointLocal, flipTestPoint);
+    //     visualizeTestPoints(testPointLocal, flipTestPoint, scan->header.stamp);
     // }
 
     // Broadcast visible convexhull to other ROS nodes
@@ -753,7 +753,7 @@ int main(int argc, char **argv)
     name_space = nh_private.param("namespace", std::string(""));
     ROS_INFO("Add name_space: %s", name_space.c_str());
 
-    ros::Subscriber subScan = nh.subscribe<sensor_msgs::LaserScan>("filtered_scan", 10, ScanHandler);
+    ros::Subscriber subScan = nh.subscribe<sensor_msgs::LaserScan>("interpolated_scan", 10, ScanHandler);
     // ros::Subscriber subModelState = nh.subscribe("/gazebo/model_states", 100, modelStatesCallback);
 
     pubScpBoundary = nh.advertise<visualization_msgs::Marker>("scp_boundary", 2);
