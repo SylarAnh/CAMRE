@@ -1195,7 +1195,7 @@ class PlanManager
 
       nh_.param("num_robots", num_robots_, 0);
       nh_.param("los_margin", los_margin_, 1.5);
-      nh_.param("alpha", alpha_, 0.25);
+      nh_.param("alpha", alpha_, 1.2);
       nh_.param("sd_threshold", sd_threshold_, 0.6);
 
       // LoS stop params (optional)
@@ -1283,31 +1283,66 @@ class PlanManager
       graph_emergency_ = msg->data;
     }
 
+    // Look up "map" -> base_frame, preferring the exact message stamp and falling back to the
+    // latest available transform.
+    //
+    // lidar/odometry_gt runs at ~800 Hz (p3d plugin updateRate 1000) and the matching TF is
+    // broadcast by pubRegScan from that same odom stream, but in a separate process. This
+    // callback therefore often reaches the lookup before pubRegScan has published the TF for
+    // the very stamp we are holding, and an exact-stamp lookup throws ExtrapolationException
+    // ("0.001s into the future"). Dropping the frame in that case leaves have_geometry_ /
+    // has_*_by_id_ unset, which makes other_ready flicker and intermittently disables the
+    // inter-robot avoidance and LoS terms downstream. Falling back to the latest available
+    // transform costs ~1 TF interval of staleness (~1 mm at 0.7 m/s) and keeps the frame.
+    bool lookupBaseTransform(tf2_ros::Buffer &buf,
+                             const std::string &base_frame,
+                             const ros::Time &stamp,
+                             geometry_msgs::TransformStamped &out)
+    {
+      try
+      {
+        out = buf.lookupTransform("map", base_frame, stamp);
+        return true;
+      }
+      catch (const tf2::TransformException &)
+      {
+        // Exact stamp unavailable (usually extrapolation into the future); try latest below.
+      }
+
+      try
+      {
+        out = buf.lookupTransform("map", base_frame, ros::Time(0));
+        return true;
+      }
+      catch (const tf2::TransformException &ex)
+      {
+        ROS_WARN_THROTTLE(1.0, "TF lookup failed for %s (exact stamp and latest): %s",
+                          base_frame.c_str(), ex.what());
+        return false;
+      }
+    }
+
     void GeometryCallbackPose(const nav_msgs::Odometry::ConstPtr &msg){
       static tf2_ros::Buffer tf_buffer;
       static tf2_ros::TransformListener tf_listener(tf_buffer);
-      try
-      {
-        geometry_msgs::TransformStamped transformStamped;
-        // odom 的 child_frame_id 是裸名 "base_link"，TF 树里只有带前缀的 robot_N/base_link。
-        const std::string base_frame = "robot_" + std::to_string(robot_index_) + "/base_link";
-        transformStamped = tf_buffer.lookupTransform("map", base_frame, msg->header.stamp);
-        const double x = transformStamped.transform.translation.x;
-        const double y = transformStamped.transform.translation.y;
-        const double yaw = tf::getYaw(transformStamped.transform.rotation);
 
-        {
-          std::lock_guard<std::mutex> lock(mtx_);
-          have_geometry_ = true;
-          current_state_XYTheta_ << x, y, yaw;
-          current_state_VAJ_ << msg->twist.twist.linear.x, 0.0, 0.0;
-          current_state_OAJ_ << msg->twist.twist.angular.z, 0.0, 0.0;
-          current_time_ = ros::Time::now();
-        }
-      }
-      catch (const tf::TransformException& ex)
+      geometry_msgs::TransformStamped transformStamped;
+      // odom 的 child_frame_id 是裸名 "base_link"，TF 树里只有带前缀的 robot_N/base_link。
+      const std::string base_frame = "robot_" + std::to_string(robot_index_) + "/base_link";
+      if (!lookupBaseTransform(tf_buffer, base_frame, msg->header.stamp, transformStamped))
+        return;
+
+      const double x = transformStamped.transform.translation.x;
+      const double y = transformStamped.transform.translation.y;
+      const double yaw = tf::getYaw(transformStamped.transform.rotation);
+
       {
-        ROS_WARN_THROTTLE(1.0, "TF lookup failed: %s", ex.what());
+        std::lock_guard<std::mutex> lock(mtx_);
+        have_geometry_ = true;
+        current_state_XYTheta_ << x, y, yaw;
+        current_state_VAJ_ << msg->twist.twist.linear.x, 0.0, 0.0;
+        current_state_OAJ_ << msg->twist.twist.angular.z, 0.0, 0.0;
+        current_time_ = ros::Time::now();
       }
     }
 
@@ -1316,24 +1351,20 @@ class PlanManager
 
       static tf2_ros::Buffer tf_buffer;
       static tf2_ros::TransformListener tf_listener(tf_buffer);
-      try
-      {
-        geometry_msgs::TransformStamped transformStamped;
-        // odom 的 child_frame_id 是裸名 "base_link"，按 robot_id 拼出带前缀的源帧。
-        const std::string base_frame = "robot_" + std::to_string(robot_id) + "/base_link";
-        transformStamped = tf_buffer.lookupTransform("map", base_frame, msg->header.stamp, ros::Duration(0.1));
-        const double x = transformStamped.transform.translation.x;
-        const double y = transformStamped.transform.translation.y;
 
-        std::lock_guard<std::mutex> lock(mtx_);
-        have_geometry_ = true;
-        other_robots_pose_by_id_[robot_id] = Eigen::Vector2d(x, y);
-        has_other_pose_by_id_[robot_id] = true;
-      }
-      catch (const tf::TransformException& ex)
-      {
-        ROS_WARN_THROTTLE(1.0, "TF lookup failed: %s", ex.what());
-      }
+      geometry_msgs::TransformStamped transformStamped;
+      // odom 的 child_frame_id 是裸名 "base_link"，按 robot_id 拼出带前缀的源帧。
+      const std::string base_frame = "robot_" + std::to_string(robot_id) + "/base_link";
+      if (!lookupBaseTransform(tf_buffer, base_frame, msg->header.stamp, transformStamped))
+        return;
+
+      const double x = transformStamped.transform.translation.x;
+      const double y = transformStamped.transform.translation.y;
+
+      std::lock_guard<std::mutex> lock(mtx_);
+      have_geometry_ = true;
+      other_robots_pose_by_id_[robot_id] = Eigen::Vector2d(x, y);
+      has_other_pose_by_id_[robot_id] = true;
     }
 
     void connectedrobotsCb(const nav_msgs::Odometry::ConstPtr &msg, int robot_id) {
@@ -1341,26 +1372,20 @@ class PlanManager
 
       static tf2_ros::Buffer tf_buffer;
       static tf2_ros::TransformListener tf_listener(tf_buffer);
-      try
-      {
-        geometry_msgs::TransformStamped transformStamped;
-        // odom 的 child_frame_id 是裸名 "base_link"，按 robot_id 拼出带前缀的源帧。
-        const std::string base_frame = "robot_" + std::to_string(robot_id) + "/base_link";
-        transformStamped = tf_buffer.lookupTransform("map", base_frame, msg->header.stamp, ros::Duration(0.1));
-        const double x = transformStamped.transform.translation.x;
-        const double y = transformStamped.transform.translation.y;
-        const double yaw = tf::getYaw(transformStamped.transform.rotation);
-        (void)yaw;
 
-        std::lock_guard<std::mutex> lock(mtx_);
-        have_geometry_ = true;
-        connected_robots_pose_by_id_[robot_id] = Eigen::Vector2d(x, y);
-        has_connected_robots_pose_by_id_[robot_id] = true;
-      }
-      catch (const tf::TransformException& ex)
-      {
-        ROS_WARN_THROTTLE(1.0, "TF lookup failed: %s", ex.what());
-      }
+      geometry_msgs::TransformStamped transformStamped;
+      // odom 的 child_frame_id 是裸名 "base_link"，按 robot_id 拼出带前缀的源帧。
+      const std::string base_frame = "robot_" + std::to_string(robot_id) + "/base_link";
+      if (!lookupBaseTransform(tf_buffer, base_frame, msg->header.stamp, transformStamped))
+        return;
+
+      const double x = transformStamped.transform.translation.x;
+      const double y = transformStamped.transform.translation.y;
+
+      std::lock_guard<std::mutex> lock(mtx_);
+      have_geometry_ = true;
+      connected_robots_pose_by_id_[robot_id] = Eigen::Vector2d(x, y);
+      has_connected_robots_pose_by_id_[robot_id] = true;
     }
 
     void connectedconvexhullsCb(const std_msgs::Float32MultiArray::ConstPtr &msg, int robot_id) {
@@ -1627,6 +1652,11 @@ class PlanManager
 
         // If not ready, we cannot compute LoS; we still proceed to collision stop + planning gating.
         // But we will NOT silently return without logs anymore.
+        // NOTE: keep BOTH datasets behind the same gate. Filling connected_robots_poses_ when
+        // other_ready is false activates the SCP connectivity term in optimizer.cpp, whose
+        // gradient is knowingly inconsistent with its cost (pow(pena,3) vs pena') at
+        // collision_weight=10000 -- the solver then fails to produce a feasible trajectory and
+        // the robot stops moving entirely.
         if (other_ready && neighbors_ready) {
           neighbors_local = neighbors_;
 
@@ -1671,24 +1701,32 @@ class PlanManager
       bool los_computed = false;
       bool too_far_from_neighbors = false;
       if (neighbors_ready) {
-        scp_info.resize(connected_robots_poses_.size());
+        // assign(), not resize(): Eigen::Vector3d is not zero-initialized by resize(), and the
+        // early break below leaves the tail elements untouched. They are still fed to the
+        // optimizer via set_connected_robots_scps(), so they must be well-defined.
+        scp_info.assign(connected_robots_poses_.size(), Eigen::Vector3d::Zero());
+        int scp_valid = 0;
         for (int i = 0; i < static_cast<int>(connected_robots_poses_.size()); i++) {
           scp_info[i] = scp_->starConvexConstraint(
             {current_state_XYTheta_local.x(), current_state_XYTheta_local.y()},
             connected_robots_poses_[i],
             connected_robots_convexhull_[i],
             false);
-            if (hypot(current_state_XYTheta_local.x() - connected_robots_poses_[i][0], current_state_XYTheta_local.y() - connected_robots_poses_[i][1]) > 2.5) {
-              too_far_from_neighbors = true;
-              break;
-            }
+          scp_valid = i + 1;
+          if (hypot(current_state_XYTheta_local.x() - connected_robots_poses_[i][0], current_state_XYTheta_local.y() - connected_robots_poses_[i][1]) > 2.5)
+          {
+            too_far_from_neighbors = true;
+            break;
+          }
         }
 
-        for (int i = 0; i < static_cast<int>(scp_info.size()); ++i) {
+        // Only the entries actually computed above take part in min_los.
+        for (int i = 0; i < scp_valid; ++i)
+        {
           const double temp_los = -scp_info[i][0];
           if (temp_los < min_los) min_los = temp_los;
         }
-        los_computed = true;
+        los_computed = (scp_valid > 0);
 
         const bool los_violate = ((min_los + los_bias_) <= los_margin_);
 

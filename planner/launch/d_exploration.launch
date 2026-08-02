@@ -10,7 +10,7 @@
   <!-- <rosparam command="load" file="$(find connectivity_exploration)/param/forest.yaml"/> -->
 
   <arg name="lambda_prefer" default="0.001"/>
-  <arg name="flip_radius" default="150"/>
+  <arg name="flip_radius" default="20"/>
   <arg name="use_dk" default="false"/>
   <arg name="enable_mst" default="true"/>
   <arg name="enable_record" default="false"/>
@@ -40,11 +40,24 @@
   <param name="d_los_max" value="1.2"/>    
   <!-- <arg name="map_filename" value="$(find cure_planner)/maps/map.yaml" /> -->
 
+  <!-- Frontier detection (opencv_detector + filter) must run for EVERY robot that
+       frontier_assigner expects. Its main loop gates on allFrontiersReady(), which requires
+       has_frontiers_[i] for all i < num_robots (=4). With only robot_1/robot_2 launched here,
+       /robot_3|4/centroids_points had no publisher, so the gate never opened:
+       assignCloseFrontiers() never ran -> no goals published, no frontier markers. -->
   <group ns="$(arg robot1_name)">
     <include file="$(find multi_slam_realm)/launch/multi_connect_karto.launch"></include>
   </group>
 
   <group ns="$(arg robot2_name)">
+    <include file="$(find multi_slam_realm)/launch/multi_connect_karto.launch"></include>
+  </group>
+
+  <group ns="$(arg robot3_name)">
+    <include file="$(find multi_slam_realm)/launch/multi_connect_karto.launch"></include>
+  </group>
+
+  <group ns="$(arg robot4_name)">
     <include file="$(find multi_slam_realm)/launch/multi_connect_karto.launch"></include>
   </group>
 

@@ -47,8 +47,12 @@ static int    grid_w     = 400;
 static int    grid_h     = 400;
 
 // Sensing params
-static double max_use_range  = 15.0;   // beams beyond this are treated as "no return"
+static double max_use_range  = 15.0;   // free space is cleared out to this radius
 static double min_use_range  = 0.10;
+// Beams at or above this range are the "occluded by a robot body" sentinel
+// (pub_registered_scan emits 2*range_max = 60.0) rather than a real measurement.
+// Must sit above max_use_range and above any real return we want to keep.
+static double occluded_range_thresh = 50.0;
 static double publish_period = 0.2;    // seconds
 
 // Log-odds params
@@ -129,23 +133,52 @@ static void scanCallback(const sensor_msgs::LaserScan::ConstPtr& scan) {
         const float r = scan->ranges[i];
         const float ang = scan->angle_min + (float)i * scan->angle_increment;
 
-        // Only beams with a valid return inside the sensing range update the grid.
-        // inf / NaN / out-of-range beams are NOT ray-cast at all: the space they would
-        // sweep stays unknown (e.g. the cone behind an occluding robot, or open space
-        // beyond max range). We never clear free / mark occupied outside the visible range.
-        if (!std::isfinite(r) || r > max_use_range || r < min_use_range) {
+        // Three kinds of beam, distinguished by how they report "no return":
+        //
+        //   occluded (>= occluded_range_thresh, i.e. the 2*range_max sentinel from
+        //     pub_registered_scan): the beam hit a robot body. Everything along it
+        //     is UNKNOWN -- a robot may be standing 2 m away. Skip it entirely.
+        //
+        //   no return (inf / NaN): the beam saw nothing out to the sensor's own
+        //     max range. Since the scan keeps the NEAREST return per angle bin, an
+        //     absent return proves there was no obstacle anywhere along the ray, so
+        //     the swept cells really are free. Clear free out to max_use_range and
+        //     mark NO endpoint hit (we never saw a surface).
+        //
+        //   valid return inside [min_use_range, max_use_range]: clear free along the
+        //     ray and mark the endpoint occupied.
+        //
+        // A valid return BEYOND max_use_range is treated like "no return": the hit
+        // itself is too far to trust as an obstacle, but the space up to the cutoff
+        // is still known to be clear.
+        if (r < min_use_range) {
             continue;
         }
 
+        const bool occluded = (r >= occluded_range_thresh);
+        if (occluded) {
+            continue;
+        }
+
+        // isfinite() must be checked before the range comparison: NaN compares
+        // false against everything and would otherwise fall through as a hit.
+        const bool has_hit = std::isfinite(r) && r <= max_use_range;
+        const double ray_len = has_hit ? (double)r : max_use_range;
+
         // Endpoint in sensor frame, then into map frame (keep z from sensor height; planar grid).
-        const tf::Vector3 p_sensor(r * std::cos(ang), r * std::sin(ang), 0.0);
+        const tf::Vector3 p_sensor(ray_len * std::cos(ang), ray_len * std::sin(ang), 0.0);
         const tf::Vector3 p_map = tf_ms * p_sensor;
 
         const int e_gx = worldToCellX(p_map.getX());
         const int e_gy = worldToCellY(p_map.getY());
 
         rayFree(s_gx, s_gy, e_gx, e_gy);
-        updateCell(e_gx, e_gy, l_occ);
+        if (has_hit) {
+            updateCell(e_gx, e_gy, l_occ);
+        } else {
+            // Truncated ray: the cutoff cell was swept through, not hit.
+            updateCell(e_gx, e_gy, l_free);
+        }
     }
 }
 
@@ -199,6 +232,7 @@ int main(int argc, char** argv) {
 
     pnh.param("max_use_range", max_use_range, 15.0);
     pnh.param("min_use_range", min_use_range, 0.10);
+    pnh.param("occluded_range_thresh", occluded_range_thresh, 50.0);
     pnh.param("publish_period", publish_period, 0.2);
 
     pnh.param("l_occ",  l_occ,  0.85);

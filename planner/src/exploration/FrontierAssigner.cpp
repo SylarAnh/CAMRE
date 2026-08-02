@@ -213,30 +213,51 @@ FrontierAssigner::FrontierAssigner(ros::NodeHandle& nh, ros::NodeHandle& pnh)
 
 void FrontierAssigner::poseCb(const nav_msgs::Odometry::ConstPtr& msg, int idx) {
     std::lock_guard<std::mutex> lock(mtx_);
+    // Buffer/listener live for the process lifetime and are created on first use. They are
+    // function-local statics purely to avoid touching the header; the important part is that
+    // they are NOT recreated per call. A freshly constructed buffer has no /tf_static yet, which
+    // is what produced 'target_frame "map" does not exist' during the first seconds after start.
     static tf2_ros::Buffer tf_buffer;
     static tf2_ros::TransformListener tf_listener(tf_buffer);
 
+    // odom 的 child_frame_id 是裸名 "base_link"，TF 树里只有带前缀的 robot_N/base_link，
+    // 这里按 idx 拼出正确的源帧（robot_1 .. robot_N），否则 lookup 永远失败。
+    const std::string base_frame = "robot_" + std::to_string(idx + 1) + "/base_link";
+
+    // Prefer the exact message stamp; fall back to the latest available transform. The TF for
+    // base_link is broadcast by pubRegScan from the same odom stream but in a separate process,
+    // so an exact-stamp lookup frequently loses the race and throws ExtrapolationException
+    // ("0.001s into the future"). Dropping the frame then leaves has_pose_ stale.
+    geometry_msgs::TransformStamped transformStamped;
+    bool got_tf = false;
     try {
-        has_pose_[idx] = true;
-        geometry_msgs::TransformStamped transformStamped;
-        // odom 的 child_frame_id 是裸名 "base_link"，TF 树里只有带前缀的 robot_N/base_link，
-        // 这里按 idx 拼出正确的源帧（robot_1 .. robot_N），否则 lookup 永远失败。
-        const std::string base_frame = "robot_" + std::to_string(idx + 1) + "/base_link";
-        transformStamped = tf_buffer.lookupTransform("map", base_frame, msg->header.stamp, ros::Duration(0.1));
-        const double x = transformStamped.transform.translation.x;
-        const double y = transformStamped.transform.translation.y;
-        const double yaw = tf::getYaw(transformStamped.transform.rotation);
-        
-        geometry_msgs::Pose p;
-        p.position.x = x;
-        p.position.y = y;
-        p.position.z = 0.0;
-        p.orientation = tf::createQuaternionMsgFromYaw(yaw);
-        poses_[idx] = p;
-        record_traj_info_[idx] = {x, y, yaw, msg->twist.twist.linear.x, msg->twist.twist.angular.z};
-    } catch (const tf::TransformException& ex) {
-        ROS_WARN_THROTTLE(1.0, "TF lookup failed: %s", ex.what());
+        transformStamped = tf_buffer.lookupTransform("map", base_frame, msg->header.stamp);
+        got_tf = true;
+    } catch (const tf2::TransformException&) {
+        try {
+            transformStamped = tf_buffer.lookupTransform("map", base_frame, ros::Time(0));
+            got_tf = true;
+        } catch (const tf2::TransformException& ex) {
+            ROS_WARN_THROTTLE(1.0, "TF lookup failed for %s (exact stamp and latest): %s",
+                              base_frame.c_str(), ex.what());
+        }
     }
+    if (!got_tf) return;
+
+    const double x = transformStamped.transform.translation.x;
+    const double y = transformStamped.transform.translation.y;
+    const double yaw = tf::getYaw(transformStamped.transform.rotation);
+
+    geometry_msgs::Pose p;
+    p.position.x = x;
+    p.position.y = y;
+    p.position.z = 0.0;
+    p.orientation = tf::createQuaternionMsgFromYaw(yaw);
+    poses_[idx] = p;
+    record_traj_info_[idx] = {x, y, yaw, msg->twist.twist.linear.x, msg->twist.twist.angular.z};
+    // Only mark ready once a pose was actually written. Setting this before the lookup (as
+    // before) let allPosesReady() pass while poses_[idx] was still default-constructed.
+    has_pose_[idx] = true;
 }
 
 void FrontierAssigner::frontiersCb(const cure_planner::PointArrayConstPtr& msg, int robot_idx) {

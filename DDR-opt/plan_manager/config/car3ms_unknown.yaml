@@ -18,7 +18,7 @@ if_directly_constrain_v_omega:  True
 # To prevent skidding, the maximum centripetal acceleration is μg, where μ is the friction coefficient and g is the gravitational acceleration
 # MR1000: skidding limit mu*g ~= 0.7*9.81 = 6.9; overturning limit g*track/(2h) = 9.81*0.5347/(2*0.106) ~= 24.7.
 # Skidding is the binding limit -> 6.0 (with margin). Note: at current max_vel*max_omega = 0.7*1.571 ~= 1.1, this is not active yet.
-max_centripetal_acc:            6.0
+max_centripetal_acc:            50
 
 # Collision checkpoint
 # Single point

@@ -753,7 +753,7 @@ int main(int argc, char **argv)
     name_space = nh_private.param("namespace", std::string(""));
     ROS_INFO("Add name_space: %s", name_space.c_str());
 
-    ros::Subscriber subScan = nh.subscribe<sensor_msgs::LaserScan>("interpolated_scan", 10, ScanHandler);
+    ros::Subscriber subScan = nh.subscribe<sensor_msgs::LaserScan>("filtered_scan", 10, ScanHandler);
     // ros::Subscriber subModelState = nh.subscribe("/gazebo/model_states", 100, modelStatesCallback);
 
     pubScpBoundary = nh.advertise<visualization_msgs::Marker>("scp_boundary", 2);

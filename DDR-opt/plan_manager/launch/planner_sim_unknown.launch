@@ -4,11 +4,11 @@
   <!-- Must match the number of robots actually spawned by the simulator (new_env.launch / graph_mst.launch = 2). -->
   <!-- If this is larger than the real count, other_ready never becomes true (poses for the phantom ids never arrive), -->
   <!-- so set_other_robots_states() is skipped and the inter-robot avoidance loop in optimizer.cpp runs zero times -> no avoidance. -->
-  <arg name="num_robots" value="2"/>
+  <arg name="num_robots" value="4"/>
   <arg name="los_margin" value="1.0"/>
   <!-- scale_down = 1 - exp(-alpha*min_los), floored at sd_threshold; actual speed cap = max_vel*scale_down -->
   <!-- alpha 0.25 -> 0.6: at min_los~2 scale rises from 0.39 to ~0.70, so MR1000 isn't throttled to a crawl during normal multi-robot maneuvers -->
-  <arg name="alpha" value="0.6"/>
+  <arg name="alpha" value="1.2"/>
   <!-- sd_threshold 0.2 -> 0.5: raise speed floor from 0.14 m/s to 0.35 m/s (max_vel 0.7 * 0.5) so it never stalls -->
   <arg name="sd_threshold" value="0.5"/>
 
@@ -69,6 +69,10 @@
     <rosparam file="$(find plan_env)/config/mapsim.yaml" command="load"/>
     <param name="num_robots" value="$(arg num_robots)"/>
     <param name="los_margin" value="$(arg los_margin)"/>
+    <!-- These were declared as <arg> above but never passed to the node, so the code defaults
+         (alpha=0.25, sd_threshold=0.6) were silently in effect instead of the values below. -->
+    <param name="alpha" value="$(arg alpha)"/>
+    <param name="sd_threshold" value="$(arg sd_threshold)"/>
     <param name="start_x" value="$(arg start_x_)"/>
     <param name="start_y" value="$(arg start_y_)"/>
     <param name="start_yaw" value="$(arg start_yaw_)"/>

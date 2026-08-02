@@ -28,7 +28,7 @@ d_los_min: 0.5
 d_los_max: 4
 alpha_relax: 10  # larger alpha leads better approximation of maximimum
 beta_relax: 1   # larger beta leads better approximation of minimum
-flip_radius: 60  # Previous 100
+flip_radius: 20  # Previous 100
 visiable_range: 10
 m_d_min: 0.0
 
