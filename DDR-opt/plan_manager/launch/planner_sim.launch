@@ -50,7 +50,7 @@
     <rosparam file="$(find front_end)/config/jps$(arg velocity_suffix).yaml" command="load"/>
     <rosparam file="$(find plan_manager)/config/car$(arg velocity_suffix).yaml" command="load"/>
     <rosparam file="$(find back_end)/config/global_planning$(arg velocity_suffix).yaml" command="load"/>
-    <rosparam file="$(find plan_env)/config/mapsim.yaml" command="load"/>
+    <rosparam file="$(find plan_env_compare)/config/mapsim.yaml" command="load"/>
     <param name="start_x" value="$(arg start_x_)"/>
     <param name="start_y" value="$(arg start_y_)"/>
     <param name="start_yaw" value="$(arg start_yaw_)"/>
@@ -135,7 +135,7 @@
     <param name="laser_gridmap_interval" value="$(arg gridmap_interval_)"/>
     <!-- Read map parameters from yaml file -->
     <!-- Map file name -->
-    <rosparam file="$(find plan_env)/config/obs_exam3.yaml" command="load"/>
+    <rosparam file="$(find plan_env_compare)/config/obs_exam3.yaml" command="load"/>
     <!-- Random obstacles -->
     <!-- Map file name -->
     <param name="start_x" value="$(arg start_x_)"/>
@@ -151,7 +151,7 @@
     <param name="Random/obstacle_box/length" value="1.0"/>
     <param name="Random/obstacle_box/safe_dis" value="3.0"/>
     <!-- Get obstacles from png -->
-    <param name="Png/file_path" value="$(find plan_env)/config/obs.png"/>
+    <param name="Png/file_path" value="$(find plan_env_compare)/config/obs.png"/>
     <param name="Png/x_lower" value="-5.0"/>
     <param name="Png/y_lower" value="-5.0"/>
   </node>

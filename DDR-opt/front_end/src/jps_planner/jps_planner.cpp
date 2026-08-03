@@ -24,6 +24,11 @@ JPSPlanner::JPSPlanner(std::shared_ptr<SDFmap> map, const ros::NodeHandle &nh): 
 
     nh_.getParam(ros::this_node::getName()+ "/jps_truncation_time", jps_truncation_time_);
 
+    // Kill switch for reverse driving. param() rather than getParam() so the default
+    // survives configs that predate this flag.
+    nh_.param(ros::this_node::getName() + "/jps_allow_reverse", allow_reverse_, true);
+    ROS_INFO("[JPSPlanner] reverse driving %s", allow_reverse_ ? "ENABLED" : "DISABLED");
+
     graph_search_ = std::make_shared<GraphSearch>(map_util_, safe_dis_);
 
 }
@@ -209,46 +214,91 @@ void JPSPlanner::getKinoNodeWithStartPath(const std::vector<Eigen::Vector3d> &st
     // }
 
     pubPath(path_, path_pub_);
+    decideDrivingDirection(if_forward);
     getSampleTraj();
     getTrajsWithTime();
+}
+
+// Pick forward or reverse driving once per replan.
+//
+// The back-end cost is invariant under (v, theta) -> (-v, theta+pi), so both
+// homotopies cost the same and only the initial guess decides which basin L-BFGS
+// falls into. Previously the guess was always the forward tangent with a
+// non-negative arc length, so reverse was never reachable. Here we compare the
+// robot heading against the first guide-path segment: within +-90 deg -> forward,
+// otherwise -> reverse, which avoids an in-place 180 deg turn.
+//
+// if_forward carries whether the currently executed trajectory is driving forward;
+// during a replan we keep that direction as long as it is not clearly worse than
+// turning around, so an in-progress reverse leg is not chopped up by replanning.
+void JPSPlanner::decideDrivingDirection(const bool if_forward){
+    if(!allow_reverse_){
+        if_reverse_ = false;
+        return;
+    }
+
+    if(Unoccupied_path_.size() < 2){
+        if_reverse_ = false;
+        return;
+    }
+
+    const Eigen::Vector2d seg = Unoccupied_path_[1] - Unoccupied_path_[0];
+    if(seg.squaredNorm() < 1e-12){
+        if_reverse_ = false;
+        return;
+    }
+
+    // cos of the angle between heading and the first guide segment.
+    const double heading_alignment =
+        (Eigen::Vector2d(cos(start_state_.z()), sin(start_state_.z())).dot(seg)) / seg.norm();
+
+    // Hysteresis band: inside it, stick with whatever the previous leg was doing so
+    // that consecutive replans don't flip direction and stall the robot.
+    constexpr double kDirectionHysteresis = 0.17;  // ~ +-10 deg around the 90 deg boundary
+    if(fabs(heading_alignment) < kDirectionHysteresis)
+        if_reverse_ = !if_forward;
+    else
+        if_reverse_ = heading_alignment < 0.0;
 }
 
 void JPSPlanner::getSampleTraj(){
     Unoccupied_sample_trajs_.clear();
     double cur_theta;
 
+    // Reverse driving: the body x-axis points opposite to the direction of travel, so
+    // every reference yaw is the path tangent + pi and every arc-length increment is
+    // negative (sigma_2 decreasing => v < 0).
+    const double yaw_offset = if_reverse_ ? M_PI : 0.0;
+    const double arc_sign = if_reverse_ ? -1.0 : 1.0;
+
     Eigen::VectorXd state5d;// x y theta dtheta ds
     state5d.resize(5);
     state5d << start_state_.x(), start_state_.y(), start_state_.z(), 0, 0;
-    Unoccupied_sample_trajs_.push_back(state5d); 
-    
-    cur_theta = atan2(Unoccupied_path_[1].y() - Unoccupied_path_[0].y(), Unoccupied_path_[1].x() - Unoccupied_path_[0].x());
+    Unoccupied_sample_trajs_.push_back(state5d);
+
+    cur_theta = atan2(Unoccupied_path_[1].y() - Unoccupied_path_[0].y(), Unoccupied_path_[1].x() - Unoccupied_path_[0].x()) + yaw_offset;
     normalizeAngle(start_state_.z(), cur_theta);
     state5d << start_state_.x(), start_state_.y(), cur_theta , cur_theta - start_state_.z(), 0;
-    Unoccupied_sample_trajs_.push_back(state5d); 
-    cur_theta = atan2(Unoccupied_path_[0].y() - Unoccupied_path_[1].y(), Unoccupied_path_[0].x() - Unoccupied_path_[1].x()) + M_PI;
-    normalizeAngle(start_state_.z(), cur_theta);
-    state5d << start_state_.x(), start_state_.y(), cur_theta , cur_theta - start_state_.z(), 0;
-    Unoccupied_sample_trajs_.push_back(state5d); // 2
-    
+    Unoccupied_sample_trajs_.push_back(state5d);
+
     int path_size = Unoccupied_path_.size();
     Eigen::VectorXd pt;
-    for(int i = 1; i<path_size-1; i++){ 
+    for(int i = 1; i<path_size-1; i++){
         pt = Unoccupied_path_[i];
 
-        state5d << pt.x(), pt.y(), Unoccupied_sample_trajs_.back()[2], 0, sqrt(pow(pt.x() - Unoccupied_sample_trajs_.back()[0], 2) + pow(pt.y() - Unoccupied_sample_trajs_.back()[1], 2));
+        state5d << pt.x(), pt.y(), Unoccupied_sample_trajs_.back()[2], 0, arc_sign * sqrt(pow(pt.x() - Unoccupied_sample_trajs_.back()[0], 2) + pow(pt.y() - Unoccupied_sample_trajs_.back()[1], 2));
         Unoccupied_sample_trajs_.push_back(state5d);
-        cur_theta = atan2(Unoccupied_path_[i+1].y() - Unoccupied_path_[i].y(), Unoccupied_path_[i+1].x() - Unoccupied_path_[i].x());
+        cur_theta = atan2(Unoccupied_path_[i+1].y() - Unoccupied_path_[i].y(), Unoccupied_path_[i+1].x() - Unoccupied_path_[i].x()) + yaw_offset;
         normalizeAngle(Unoccupied_sample_trajs_.back()[2], cur_theta);
         state5d << pt.x(), pt.y(), cur_theta, cur_theta - Unoccupied_sample_trajs_.back()[2], 0;
         Unoccupied_sample_trajs_.push_back(state5d);
 
     }
     pt = Unoccupied_path_.back();
-    state5d << pt.x(), pt.y(), Unoccupied_sample_trajs_.back()[2], 0, sqrt(pow(pt.x() - Unoccupied_sample_trajs_.back()[0], 2) + pow(pt.y() - Unoccupied_sample_trajs_.back()[1], 2));
+    state5d << pt.x(), pt.y(), Unoccupied_sample_trajs_.back()[2], 0, arc_sign * sqrt(pow(pt.x() - Unoccupied_sample_trajs_.back()[0], 2) + pow(pt.y() - Unoccupied_sample_trajs_.back()[1], 2));
     Unoccupied_sample_trajs_.push_back(state5d);
 
-    cur_theta = end_state_.z();
+    cur_theta = end_state_.z() + yaw_offset;
     normalizeAngle(Unoccupied_sample_trajs_.back()[2], cur_theta);
     state5d << pt.x(), pt.y(), cur_theta, cur_theta - Unoccupied_sample_trajs_.back()[2], 0;
     Unoccupied_sample_trajs_.push_back(state5d);
@@ -268,28 +318,38 @@ void JPSPlanner::getTrajsWithTime(){
     bool if_cut = false;
     Eigen::Vector3d cut_state = Unoccupied_sample_trajs_.back().head(3);
 
+    // Arc length is signed (negative while reversing), but the truncation threshold is a
+    // travelled distance, so accumulate |ds| separately for the cut test.
+    double Unoccupied_AllTravelledLength = 0;
+
     int PathNodeNum = Unoccupied_sample_trajs_.size();
     cut_Unoccupied_sample_trajs_.push_back(Unoccupied_sample_trajs_[0]);
     Unoccupied_thetas.push_back(Unoccupied_sample_trajs_[0][2]);
     Unoccupied_pathlengths.push_back(0);
     Unoccupied_Weightpathlengths.push_back(0);
 
-    
+
     int pathnodeindex = 1;
     for(; pathnodeindex<PathNodeNum&&!if_cut; pathnodeindex++){
         Eigen::VectorXd pathnode = Unoccupied_sample_trajs_[pathnodeindex];
-        if(Unoccupied_AllPathLength + fabs(pathnode[4]) >= trajCutLength_ && pathnode[4] != 0){
+        if(Unoccupied_AllTravelledLength + fabs(pathnode[4]) >= trajCutLength_ && pathnode[4] != 0){
             if_cut = true;
-            
+
+            // Fraction of this segment that still fits inside the truncation window.
+            const double cut_ratio = (trajCutLength_ - Unoccupied_AllTravelledLength) / fabs(pathnode[4]);
+            // Signed arc length of the truncated piece, so reverse legs keep ds < 0.
+            const double cut_ds = cut_ratio * pathnode[4];
+
             Eigen::Vector3d former_state = Unoccupied_sample_trajs_[pathnodeindex-1].head(3);
-            cut_state = former_state + (pathnode.head(3) - former_state) * (trajCutLength_ - Unoccupied_AllPathLength) / fabs(pathnode[4]);
+            cut_state = former_state + (pathnode.head(3) - former_state) * cut_ratio;
             Eigen::VectorXd state5d; state5d.resize(5);
-            state5d<<cut_state.x(), cut_state.y(), cut_state.z(), (trajCutLength_ - Unoccupied_AllPathLength)/fabs(pathnode[4]) * pathnode[3], trajCutLength_ - Unoccupied_AllPathLength;
+            state5d<<cut_state.x(), cut_state.y(), cut_state.z(), cut_ratio * pathnode[3], cut_ds;
             cut_Unoccupied_sample_trajs_.push_back(state5d);
             Unoccupied_thetas.push_back(state5d[2]);
             Unoccupied_AllPathLength += state5d[4];
-            Unoccupied_pathlengths.push_back(Unoccupied_AllPathLength); 
-            Unoccupied_AllWeightingPathLength_ += yaw_weight_ * abs(state5d[3]) + distance_weight_ * abs(state5d[4]);
+            Unoccupied_AllTravelledLength += fabs(state5d[4]);
+            Unoccupied_pathlengths.push_back(Unoccupied_AllPathLength);
+            Unoccupied_AllWeightingPathLength_ += yaw_weight_ * fabs(state5d[3]) + distance_weight_ * fabs(state5d[4]);
             Unoccupied_Weightpathlengths.push_back(Unoccupied_AllWeightingPathLength_);
 
             PathNodeNum = cut_Unoccupied_sample_trajs_.size();
@@ -298,12 +358,15 @@ void JPSPlanner::getTrajsWithTime(){
         cut_Unoccupied_sample_trajs_.push_back(pathnode);
         Unoccupied_thetas.push_back(pathnode[2]);
         Unoccupied_AllPathLength += pathnode[4];
-        Unoccupied_pathlengths.push_back(Unoccupied_AllPathLength); 
-        Unoccupied_AllWeightingPathLength_ += yaw_weight_ * abs(pathnode[3]) + distance_weight_ * abs(pathnode[4]);
+        Unoccupied_AllTravelledLength += fabs(pathnode[4]);
+        Unoccupied_pathlengths.push_back(Unoccupied_AllPathLength);
+        Unoccupied_AllWeightingPathLength_ += yaw_weight_ * fabs(pathnode[3]) + distance_weight_ * fabs(pathnode[4]);
         Unoccupied_Weightpathlengths.push_back(Unoccupied_AllWeightingPathLength_);
     }
 
-    double totalTrajTime_ = evaluateDuration(Unoccupied_AllWeightingPathLength_, current_state_VAJ_.x(),0.0,max_vel_*scale_down_param_,max_acc_);
+    // The trapezoidal profile parameterizes *weighted progress*, which is unsigned, so
+    // feed it the magnitude of the current speed. Identical to before when driving forward.
+    double totalTrajTime_ = evaluateDuration(Unoccupied_AllWeightingPathLength_, fabs(current_state_VAJ_.x()),0.0,max_vel_*scale_down_param_,max_acc_);
     std::vector<Eigen::Vector3d> Unoccupied_traj_pts; // Store the sampled coordinates yaw, s, t
     std::vector<Eigen::Vector3d> Unoccupied_positions; // Store the sampled coordinates x, y, yaw
 
@@ -317,7 +380,7 @@ void JPSPlanner::getTrajsWithTime(){
     double tmparc = 0;
 
     for(double samplet = Unoccupied_sampletime; samplet<Unoccupied_totalTrajTime_-1e-3; samplet+=Unoccupied_sampletime){
-        double arc = evaluateLength(samplet, Unoccupied_AllWeightingPathLength_, Unoccupied_totalTrajTime_, current_state_VAJ_.x(), 0.0, max_vel_*scale_down_param_, max_acc_);
+        double arc = evaluateLength(samplet, Unoccupied_AllWeightingPathLength_, Unoccupied_totalTrajTime_, fabs(current_state_VAJ_.x()), 0.0, max_vel_*scale_down_param_, max_acc_);
         for (int k = Unoccupied_PathNodeIndex; k<PathNodeNum; k++){
             Eigen::VectorXd pathnode = cut_Unoccupied_sample_trajs_[k];
             Eigen::VectorXd prepathnode = cut_Unoccupied_sample_trajs_[k-1];

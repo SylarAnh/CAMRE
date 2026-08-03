@@ -84,3 +84,10 @@ target_link_libraries(scan_filter ${catkin_LIBRARIES})
 
 
 
+
+
+# 确保依赖的消息/服务头在本包编译前已生成，避免并行编译竞态
+add_dependencies(multi_slam_karto ${${PROJECT_NAME}_EXPORTED_TARGETS} ${catkin_EXPORTED_TARGETS})
+add_dependencies(d_opt_global_rrt_detector ${${PROJECT_NAME}_EXPORTED_TARGETS} ${catkin_EXPORTED_TARGETS})
+add_dependencies(d_opt_local_rrt_detector ${${PROJECT_NAME}_EXPORTED_TARGETS} ${catkin_EXPORTED_TARGETS})
+add_dependencies(scan_filter ${${PROJECT_NAME}_EXPORTED_TARGETS} ${catkin_EXPORTED_TARGETS})

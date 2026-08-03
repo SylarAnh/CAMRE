@@ -11,7 +11,7 @@
 #include <limits>                         // std::numeric_limits
 #include <vector>                         // std::vector
 #include <unordered_map>                  // std::unordered_map
-#include <plan_env/sdf_map.h>
+#include <plan_env_compare/sdf_map.h>
 
 namespace JPS
 {

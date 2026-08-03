@@ -14,3 +14,10 @@ jps_yaw_weight:                         0.30
 
 # Truncation time
 jps_truncation_time:                    0.5
+
+# Allow driving in reverse.
+# The robot heading is compared against the first segment of the guide path: aligned ->
+# drive forward, anti-aligned -> drive the whole trajectory in reverse (reference yaw =
+# tangent + pi, arc length negative) instead of turning 180 deg in place.
+# false restores the original forward-only behaviour.
+jps_allow_reverse:                      true

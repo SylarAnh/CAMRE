@@ -39,3 +39,6 @@ add_executable(icrekf
 target_link_libraries(icrekf
   ${catkin_LIBRARIES}
 )
+
+# 确保依赖的消息头（carstatemsgs 等）在本包编译前已生成，避免并行编译竞态
+add_dependencies(icrekf ${${PROJECT_NAME}_EXPORTED_TARGETS} ${catkin_EXPORTED_TARGETS})

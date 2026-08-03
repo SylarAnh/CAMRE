@@ -6,12 +6,11 @@
   <!-- so set_other_robots_states() is skipped and the inter-robot avoidance loop in optimizer.cpp runs zero times -> no avoidance. -->
   <arg name="num_robots" value="4"/>
   <arg name="los_margin" value="1.0"/>
-  <!-- scale_down = 1 - exp(-alpha*min_los), floored at sd_threshold; actual speed cap = max_vel*scale_down -->
-  <!-- alpha 0.25 -> 0.6: at min_los~2 scale rises from 0.39 to ~0.70, so MR1000 isn't throttled to a crawl during normal multi-robot maneuvers -->
   <arg name="alpha" value="1.2"/>
-  <!-- sd_threshold 0.2 -> 0.5: raise speed floor from 0.14 m/s to 0.35 m/s (max_vel 0.7 * 0.5) so it never stalls -->
   <arg name="sd_threshold" value="0.5"/>
 
+  <!-- Set false to disable reverse driving and restore forward-only planning -->
+  <arg name="jps_allow_reverse_" value="true"/>
   <arg name="if_fix_final_" value="false"/> 
   <!-- <arg name="if_fix_final_" value="true"/> -->
   <arg name="start_x_" value="-9.0"/>
@@ -66,11 +65,11 @@
     <rosparam file="$(find front_end)/config/jps$(arg velocity_suffix).yaml" command="load"/>
     <rosparam file="$(find plan_manager)/config/car$(arg velocity_suffix).yaml" command="load"/>
     <rosparam file="$(find back_end)/config/global_planning$(arg velocity_suffix).yaml" command="load"/>
-    <rosparam file="$(find plan_env)/config/mapsim.yaml" command="load"/>
+    <rosparam file="$(find plan_env_compare)/config/mapsim.yaml" command="load"/>
+    <!-- Overrides jps_allow_reverse from jps*.yaml (must stay after the rosparam load) -->
+    <param name="jps_allow_reverse" value="$(arg jps_allow_reverse_)"/>
     <param name="num_robots" value="$(arg num_robots)"/>
     <param name="los_margin" value="$(arg los_margin)"/>
-    <!-- These were declared as <arg> above but never passed to the node, so the code defaults
-         (alpha=0.25, sd_threshold=0.6) were silently in effect instead of the values below. -->
     <param name="alpha" value="$(arg alpha)"/>
     <param name="sd_threshold" value="$(arg sd_threshold)"/>
     <param name="start_x" value="$(arg start_x_)"/>
@@ -166,7 +165,7 @@
     <param name="if_boundary_wall" value="true"/>
     <param name="gridmap_interval" value="$(arg gridmap_interval_)"/>
     <param name="laser_gridmap_interval" value="$(arg gridmap_interval_)"/>
-    <rosparam file="$(find plan_env)/config/obs5.yaml" command="load"/>
+    <rosparam file="$(find plan_env_compare)/config/obs5.yaml" command="load"/>
     <param name="start_x" value="$(arg start_x_)"/>
     <param name="start_y" value="$(arg start_y_)"/>
     <param name="start_yaw" value="$(arg start_yaw_)"/>
@@ -178,7 +177,7 @@
     <param name="Random/obstacle_box/num" value="80"/>
     <param name="Random/obstacle_box/length" value="0.8"/>
     <param name="Random/obstacle_box/safe_dis" value="2.0"/>
-    <param name="Png/file_path" value="$(find plan_env)/config/obs.png"/>
+    <param name="Png/file_path" value="$(find plan_env_compare)/config/obs.png"/>
     <param name="Png/x_lower" value="-5.0"/>
     <param name="Png/y_lower" value="-5.0"/>
   </node> -->

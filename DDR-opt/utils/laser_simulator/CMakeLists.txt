@@ -50,3 +50,8 @@ target_link_libraries(
   ${catkin_LIBRARIES}
 )
 
+
+
+# 确保依赖的消息/服务头在本包编译前已生成，避免并行编译竞态
+add_dependencies(laser_sim_node ${${PROJECT_NAME}_EXPORTED_TARGETS} ${catkin_EXPORTED_TARGETS})
+add_dependencies(transmit_odom_node ${${PROJECT_NAME}_EXPORTED_TARGETS} ${catkin_EXPORTED_TARGETS})

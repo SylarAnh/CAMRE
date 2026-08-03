@@ -1,7 +1,7 @@
 #ifndef JPS_PLANNER_H
 #define JPS_PLANNER_H
 
-#include <plan_env/sdf_map.h>
+#include <plan_env_compare/sdf_map.h>
 #include <front_end/jps_planner/graph_search.h>
 #include <front_end/traj_representation.h>
 #include <ros/ros.h>
@@ -38,7 +38,20 @@ namespace JPS
             Eigen::Vector3d end_state_;// x y yaw
 
             bool if_first_point_cut_;
-            
+
+            // Master switch for reverse driving (param jps_allow_reverse, default true).
+            // Set false to restore the original forward-only behaviour: if_reverse_ then
+            // stays false, yaw references are plain path tangents and arc length is
+            // non-negative, exactly as before.
+            bool allow_reverse_ = true;
+
+            // Drive backwards for the whole trajectory. Decided once per replan from the
+            // angle between the robot heading and the initial guide-path tangent; see
+            // decideDrivingDirection(). The back-end cost is symmetric under
+            // (v, theta) -> (-v, theta+pi), so a negative arc length just picks the
+            // mirrored (reverse) homotopy instead of the forward one.
+            bool if_reverse_ = false;
+
             ros::NodeHandle nh_;
             std::shared_ptr<SDFmap> map_util_;
             std::shared_ptr<GraphSearch> graph_search_;
@@ -80,6 +93,8 @@ namespace JPS
             
             void getKinoNodeWithStartPath(const std::vector<Eigen::Vector3d> &start_path, const bool if_forward, 
                                           const Eigen::Vector3d &current_state_VAJ, const Eigen::Vector3d &current_state_OAJ);
+
+            void decideDrivingDirection(const bool if_forward);
 
             void getSampleTraj();
 

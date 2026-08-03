@@ -41,7 +41,7 @@
     <!-- <=0 means no gating (complete graph); set e.g. 8.0 to only connect within 8m -->
     <param name="max_edge_distance" value="-1.0" />
     <param name="global_frame" value="map"/>
-    <param name="edge_line_width" value="0.05"/>
+    <param name="edge_line_width" value="0.12"/>
     <param name="marker_lifetime" value="0.2"/>
     <param name="use_gradient" value="true"/>
   </node>

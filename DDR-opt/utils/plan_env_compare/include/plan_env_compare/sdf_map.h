@@ -32,7 +32,7 @@
 #include <nav_msgs/OccupancyGrid.h>
 #include <mutex>
 
-#include <plan_env/raycast.h>
+#include <plan_env_compare/raycast.h>
 
 #define logit(x) (log((x) / (1 - (x))))
 

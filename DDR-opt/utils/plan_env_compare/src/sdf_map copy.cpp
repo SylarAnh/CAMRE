@@ -1,163 +1,41 @@
-#include "plan_env/sdf_map.h"
-#include <nav_msgs/OccupancyGrid.h>
-#include <mutex>
-#include <cmath>
-#include <limits>
-#include <algorithm>
+#include "plan_env_compare/sdf_map.h"
 
 // void SDFmap::odomCallback(const carstatemsgs::CarState::ConstPtr &msg){
 //   odom_ = *msg;
 //   has_odom_ = true;
 // }
 
-void SDFmap::occGridCallback(const nav_msgs::OccupancyGrid::ConstPtr& msg) {
-  std::lock_guard<std::mutex> lock(occ_grid_mutex_);
-  latest_occ_grid_ = *msg;
-  has_occ_grid_ = true;
-}
-
-void SDFmap::publishFusedCloud(){
-  if (cloud_.points.empty() && !has_occ_grid_) return;
-
-  // 这里不污染 member cloud_，只做临时可视化融合
-  pcl::PointCloud<pcl::PointXYZ> fused_cloud = cloud_;
-  appendLocalOccupiedCellsFromGrid(fused_cloud);
-
-  fused_cloud.width = fused_cloud.points.size();
-  fused_cloud.height = 1;
-  fused_cloud.is_dense = true;
-
-  sensor_msgs::PointCloud2 cloud_msg;
-  pcl::toROSMsg(fused_cloud, cloud_msg);
-  cloud_msg.header.frame_id = "map";
-  cloud_msg.header.stamp = ros::Time::now();
-  pub_fused_cloud_.publish(cloud_msg);
-}
-
-void SDFmap::appendLocalOccupiedCellsFromGrid(pcl::PointCloud<pcl::PointXYZ>& cloud) {
-  if (!fuse_occ_grid_to_cloud_) return;
-
-  nav_msgs::OccupancyGrid map_msg;
-  {
-    std::lock_guard<std::mutex> lock(occ_grid_mutex_);
-    if (!has_occ_grid_) return;
-    map_msg = latest_occ_grid_;
-  }
-
-  if (map_msg.info.width == 0 || map_msg.info.height == 0) return;
-  if (map_msg.data.empty()) return;
-
-  if (map_msg.header.frame_id != "map") {
-    ROS_WARN_THROTTLE(1.0, "[SDFmap] OccupancyGrid frame is %s, expected map. Skip fusion.",
-                      map_msg.header.frame_id.c_str());
-    return;
-  }
-
-  const double res = map_msg.info.resolution;
-  const int width  = static_cast<int>(map_msg.info.width);
-  const int height = static_cast<int>(map_msg.info.height);
-
-  const double origin_x = map_msg.info.origin.position.x;
-  const double origin_y = map_msg.info.origin.position.y;
-
-  const double half_x = 0.5 * local_map_size_x_;
-  const double half_y = 0.5 * local_map_size_y_;
-
-  const double x_min = odom_pos_.x() - half_x;
-  const double x_max = odom_pos_.x() + half_x;
-  const double y_min = odom_pos_.y() - half_y;
-  const double y_max = odom_pos_.y() + half_y;
-
-  int ix_min = std::max(0, static_cast<int>(std::floor((x_min - origin_x) / res)));
-  int ix_max = std::min(width - 1, static_cast<int>(std::floor((x_max - origin_x) / res)));
-  int iy_min = std::max(0, static_cast<int>(std::floor((y_min - origin_y) / res)));
-  int iy_max = std::min(height - 1, static_cast<int>(std::floor((y_max - origin_y) / res)));
-
-  if (ix_min > ix_max || iy_min > iy_max) return;
-
-  const int approx_cnt =
-      ((ix_max - ix_min + occ_grid_stride_) / occ_grid_stride_) *
-      ((iy_max - iy_min + occ_grid_stride_) / occ_grid_stride_);
-  if (approx_cnt > 0) {
-    cloud.points.reserve(cloud.points.size() + approx_cnt / 4);
-  }
-
-  for (int ix = ix_min; ix <= ix_max; ix += occ_grid_stride_) {
-    for (int iy = iy_min; iy <= iy_max; iy += occ_grid_stride_) {
-      const int idx = iy * width + ix;
-      if (idx < 0 || idx >= static_cast<int>(map_msg.data.size())) continue;
-
-      const int8_t occ = map_msg.data[idx];
-      if (occ < occ_grid_threshold_) continue;
-
-      pcl::PointXYZ pt;
-      pt.x = origin_x + (static_cast<double>(ix) + 0.5) * res;
-      pt.y = origin_y + (static_cast<double>(iy) + 0.5) * res;
-      pt.z = 0.285;   // 仅用于 fused cloud 可视化
-      cloud.points.push_back(pt);
-    }
-  }
-
-  cloud.width = cloud.points.size();
-  cloud.height = 1;
-  cloud.is_dense = true;
-}
-
 void SDFmap::pointCloudCallback(const sensor_msgs::PointCloud2::ConstPtr &msg){
   static tf2_ros::Buffer tf_buffer(ros::Duration(10.0));
   static tf2_ros::TransformListener tf_listener(tf_buffer);
 
-  geometry_msgs::TransformStamped sensor_to_map;
-  geometry_msgs::TransformStamped base_to_map;
-
-  // 1) 用传感器 frame 做点云坐标变换
+  // Get transformation information
+  geometry_msgs::TransformStamped transformStamped;
   try {
-    sensor_to_map = tf_buffer.lookupTransform("map", msg->header.frame_id,
-                                              msg->header.stamp, ros::Duration(0.1));
+      transformStamped = tf_buffer.lookupTransform("map", msg->header.frame_id,
+                                                  msg->header.stamp, ros::Duration(0.1));
   } catch (tf2::TransformException &ex) {
-    ROS_WARN("%s", ex.what());
-    return;
+      ROS_WARN("%s",ex.what());
+      return;
   }
 
-  // 2) 用 base_link 做机器人中心位姿；若失败则退化为传感器位姿
-  try {
-    std::string base_frame = robot_ns_ + "/base_link";
-    if (!base_frame.empty() && base_frame.front() == '/') {
-      base_frame.erase(0, 1);
-    }
-    base_to_map = tf_buffer.lookupTransform("map", base_frame,
-                                            msg->header.stamp, ros::Duration(0.05));
-  } catch (tf2::TransformException &ex) {
-    ROS_WARN_THROTTLE(1.0, "[SDFmap] map->base_link TF unavailable, fallback to sensor frame: %s", ex.what());
-    base_to_map = sensor_to_map;
-  }
+  odom_pos_.head(2) = Eigen::Vector2d(transformStamped.transform.translation.x, transformStamped.transform.translation.y);
+  odom_pos_[2] = tf::getYaw(transformStamped.transform.rotation);
 
-  odom_pos_.head(2) = Eigen::Vector2d(base_to_map.transform.translation.x,
-                                      base_to_map.transform.translation.y);
-  odom_pos_[2] = tf::getYaw(base_to_map.transform.rotation);
-
-  // Perform coordinate transformation for sensor cloud
+  // Perform coordinate transformation
   sensor_msgs::PointCloud2 transformed_cloud;
-  tf2::doTransform(*msg, transformed_cloud, sensor_to_map);
+  tf2::doTransform(*msg, transformed_cloud, transformStamped);
 
-  // Convert to PCL format: cloud_ 只保留原始实时点云
+  // Convert to PCL format
   pcl::fromROSMsg(transformed_cloud, cloud_);
-
-  // 统一整理成非组织点云，避免后面可视化/转换断言
-  cloud_.width = cloud_.points.size();
-  cloud_.height = 1;
-  cloud_.is_dense = true;
-
-  // Publish merged cloud for visualization in RViz (raw sensor + map occupied)
-  publishFusedCloud();
-
+  
   occ_need_update_ = true;
 }
 
 void SDFmap::updateOccupancyCallback(const ros::TimerEvent& /*event*/){
-  if(!local_map_inited_) return;
+  if(!local_map_inited_) return;  // 防御
 
-  // 当前局部窗口边界（以机器人中心为中心）
+  // 让“global_*”变成当前局部窗口在 map 坐标系下的边界（以机器人为中心）
   const double half_x = 0.5 * local_map_size_x_;
   const double half_y = 0.5 * local_map_size_y_;
 
@@ -166,17 +44,30 @@ void SDFmap::updateOccupancyCallback(const ros::TimerEvent& /*event*/){
   global_y_lower_ = odom_pos_.y() - half_y;
   global_y_upper_ = odom_pos_.y() + half_y;
 
+  // inv_grid_interval_ 你应该早就有了；如果 grid_interval_ 会动态改，也可在这更新
   inv_grid_interval_ = 1.0 / grid_interval_;
 
   if(!occ_need_update_) return;
-
-  // rolling local window：每次重建当前局部窗口
+  // 每次都从“未知/最小log-odds”开始重建局部窗口
+  // std::fill(gridmap_.begin(), gridmap_.end(), Unknown);
   std::fill(gridmap_, gridmap_ + GLXY_SIZE_, Unknown);
   std::fill(occupancy_map_.begin(), occupancy_map_.end(), clamp_min_log_);
   std::fill(count_hit_.begin(), count_hit_.end(), 0);
   std::fill(count_hit_and_miss_.begin(), count_hit_and_miss_.end(), 0);
+  // distance_buffer_all_ 不用在这里填，ESDF会覆盖更新区域
 
   if(!if_perspective_){
+    ros::Time t1, t2;
+    t1 = ros::Time::now();
+
+    // x_lower_ = std::max(odom_pos_.x() - ceil(detection_range_ / grid_interval_)*grid_interval_, global_x_lower_);
+    // x_upper_ = std::min(odom_pos_.x() + ceil(detection_range_ / grid_interval_)*grid_interval_, global_x_upper_);
+    // y_lower_ = std::max(odom_pos_.y() - ceil(detection_range_ / grid_interval_)*grid_interval_, global_y_lower_);
+    // y_upper_ = std::min(odom_pos_.y() + ceil(detection_range_ / grid_interval_)*grid_interval_, global_y_upper_);
+
+    // X_SIZE_ = ceil((x_upper_ - x_lower_) / grid_interval_);
+    // Y_SIZE_ = ceil((y_upper_ - y_lower_) / grid_interval_);
+    // XY_SIZE_ = X_SIZE_ * Y_SIZE_;
     const double rx = std::ceil(detection_range_ / grid_interval_) * grid_interval_;
     const double ry = rx;
 
@@ -184,177 +75,91 @@ void SDFmap::updateOccupancyCallback(const ros::TimerEvent& /*event*/){
     x_upper_ = std::min(odom_pos_.x() + rx, global_x_upper_);
     y_lower_ = std::max(odom_pos_.y() - ry, global_y_lower_);
     y_upper_ = std::min(odom_pos_.y() + ry, global_y_upper_);
-
+    // 这些现在是“局部更新范围大小”，但底层 buffer 是 GLX/GLY 的窗口固定大小
     X_SIZE_ = GLX_SIZE_;
     Y_SIZE_ = GLY_SIZE_;
     XY_SIZE_ = GLXY_SIZE_;
 
-    // 1) 只用真实传感器点云做 raycast
     raycastProcess();
 
     if(if_cirSupRaycast_){
       static int cirSup = 1;
       cirSup ++;
-      if(cirSup % 3 == 0){
+      if(cirSup%3==0){
         cirSupRaycastProcess();
         cirSup = 1;
       }
     }
 
-    // 2) 直接把 /map occupied cells 作为先验障碍灌入局部 occupancy/gridmap
-    if (fuse_occ_grid_to_cloud_) {
-      nav_msgs::OccupancyGrid map_msg;
-      bool map_ok = false;
-      {
-        std::lock_guard<std::mutex> lock(occ_grid_mutex_);
-        if (has_occ_grid_) {
-          map_msg = latest_occ_grid_;
-          map_ok = true;
-        }
-      }
-
-      if (map_ok && map_msg.info.width > 0 && map_msg.info.height > 0 &&
-          !map_msg.data.empty() && map_msg.header.frame_id == "map") {
-
-        const double res = map_msg.info.resolution;
-        const int map_w = static_cast<int>(map_msg.info.width);
-        const int map_h = static_cast<int>(map_msg.info.height);
-        const double origin_x = map_msg.info.origin.position.x;
-        const double origin_y = map_msg.info.origin.position.y;
-
-        int ix_min = std::max(0, static_cast<int>(std::floor((x_lower_ - origin_x) / res)));
-        int ix_max = std::min(map_w - 1, static_cast<int>(std::floor((x_upper_ - origin_x) / res)));
-        int iy_min = std::max(0, static_cast<int>(std::floor((y_lower_ - origin_y) / res)));
-        int iy_max = std::min(map_h - 1, static_cast<int>(std::floor((y_upper_ - origin_y) / res)));
-
-        if (!(ix_min > ix_max || iy_min > iy_max)) {
-          for (int ix = ix_min; ix <= ix_max; ix += occ_grid_stride_) {
-            for (int iy = iy_min; iy <= iy_max; iy += occ_grid_stride_) {
-              const int map_idx = iy * map_w + ix;
-              if (map_idx < 0 || map_idx >= static_cast<int>(map_msg.data.size())) continue;
-
-              const int8_t occ = map_msg.data[map_idx];
-              if (occ < occ_grid_threshold_) continue;
-
-              const double wx = origin_x + (static_cast<double>(ix) + 0.5) * res;
-              const double wy = origin_y + (static_cast<double>(iy) + 0.5) * res;
-              const Eigen::Vector2d coord(wx, wy);
-
-              if (!isInGloMap(coord)) continue;
-
-              const Eigen::Vector2i idx = coord2gridIndex(coord);
-              const int vecIndex = Index2Vectornum(idx);
-
-              occupancy_map_[vecIndex] = clamp_max_log_;
-              gridmap_[vecIndex] = Occupied;
-            }
-          }
-        }
-      }
-    }
-
     RemoveOutliers();
-
+    
+    // Update the map based on occupancy_map_
+    // Eigen::Vector2i min_id, max_id;
+    // min_id = coord2gridIndex(Eigen::Vector2d(x_lower_, y_lower_));
+    // max_id = coord2gridIndex(Eigen::Vector2d(x_upper_, y_upper_));
     Eigen::Vector2i min_id(0, 0);
     Eigen::Vector2i max_id(GLX_SIZE_ - 1, GLY_SIZE_ - 1);
     min_id = coord2gridIndex(Eigen::Vector2d(x_lower_, y_lower_));
     max_id = coord2gridIndex(Eigen::Vector2d(x_upper_, y_upper_));
 
-    // 根据 occupancy_map_ 生成最终 gridmap_
-    for (int x = min_id.x(); x <= max_id.x(); x++) {
-      for (int y = min_id.y(); y <= max_id.y(); y++) {
-        int vecIndex = Index2Vectornum(x, y);
-
-        if (occupancy_map_[vecIndex] > min_occupancy_log_) {
-          gridmap_[vecIndex] = Occupied;
-        } else if (gridmap_[vecIndex] == Unknown &&
-                   occupancy_map_[vecIndex] >= clamp_min_log_ &&
-                   occupancy_map_[vecIndex] <= min_occupancy_log_) {
+    
+    // // Will treat obstacles as free space
+    // for (int x=min_id.x(); x<=max_id.x(); x++) {
+    //   for (int y=min_id.y(); y<=max_id.y(); y++){
+    //     if(occupancy_map_[Index2Vectornum(x,y)] >= clamp_min_log_ && occupancy_map_[Index2Vectornum(x,y)] <= min_occupancy_log_){
+    //       gridmap_[Index2Vectornum(x,y)] = Unoccupied;
+    //     }
+    //     else if(occupancy_map_[Index2Vectornum(x,y)] > min_occupancy_log_){
+    //       gridmap_[Index2Vectornum(x,y)] = Occupied;
+    //     }
+    //   }
+    // }
+    // Will not treat obstacles as free space!!
+    for (int x=min_id.x(); x<=max_id.x(); x++) {
+      for (int y=min_id.y(); y<=max_id.y(); y++){
+        int vecIndex = Index2Vectornum(x,y);
+        if(gridmap_[vecIndex] == Unknown && occupancy_map_[vecIndex] >= clamp_min_log_ && occupancy_map_[vecIndex] <= min_occupancy_log_){
           gridmap_[vecIndex] = Unoccupied;
+        }
+        else if(occupancy_map_[vecIndex] > min_occupancy_log_){
+          gridmap_[vecIndex] = Occupied;
         }
       }
     }
   }
-  else{
-    x_lower_ = std::max(odom_pos_.x() - std::ceil(detection_range_ / grid_interval_) * grid_interval_, global_x_lower_);
-    x_upper_ = std::min(odom_pos_.x() + std::ceil(detection_range_ / grid_interval_) * grid_interval_, global_x_upper_);
-    y_lower_ = std::max(odom_pos_.y() - std::ceil(detection_range_ / grid_interval_) * grid_interval_, global_y_lower_);
-    y_upper_ = std::min(odom_pos_.y() + std::ceil(detection_range_ / grid_interval_) * grid_interval_, global_y_upper_);
 
-    X_SIZE_ = std::ceil((x_upper_ - x_lower_) / grid_interval_);
-    Y_SIZE_ = std::ceil((y_upper_ - y_lower_) / grid_interval_);
+  
+  else{
+    x_lower_ = std::max(odom_pos_.x() - ceil(detection_range_ / grid_interval_)*grid_interval_, global_x_lower_);
+    x_upper_ = std::min(odom_pos_.x() + ceil(detection_range_ / grid_interval_)*grid_interval_, global_x_upper_);
+    y_lower_ = std::max(odom_pos_.y() - ceil(detection_range_ / grid_interval_)*grid_interval_, global_y_lower_);
+    y_upper_ = std::min(odom_pos_.y() + ceil(detection_range_ / grid_interval_)*grid_interval_, global_y_upper_);
+
+    X_SIZE_ = ceil((x_upper_ - x_lower_) / grid_interval_);
+    Y_SIZE_ = ceil((y_upper_ - y_lower_) / grid_interval_);
     XY_SIZE_ = X_SIZE_ * Y_SIZE_;
 
     Eigen::Vector2i min_id, max_id;
     min_id = coord2gridIndex(Eigen::Vector2d(x_lower_, y_lower_));
     max_id = coord2gridIndex(Eigen::Vector2d(x_upper_, y_upper_));
 
-    for (int x = min_id.x(); x <= max_id.x(); x++) {
-      for (int y = min_id.y(); y <= max_id.y(); y++) {
+    for (int x=min_id.x(); x<=max_id.x(); x++) {
+      for (int y=min_id.y(); y<=max_id.y(); y++){
         if(gridmap_[Index2Vectornum(x,y)] == Unknown)
           gridmap_[Index2Vectornum(x,y)] = Unoccupied;
       }
     }
 
-    // 真实点云写入障碍
-    for(const auto& point : cloud_.points){
-      Eigen::Vector2d coord(point.x, point.y);
+    for(auto point:cloud_.points){
+      Eigen::Vector2d coord = Eigen::Vector2d(point.x, point.y);
       if(!isInGloMap(coord)){
         continue;
       }
       Eigen::Vector2i idx = coord2gridIndex(coord);
       gridmap_[Index2Vectornum(idx)] = Occupied;
     }
-
-    // /map occupied 直接写入障碍
-    if (fuse_occ_grid_to_cloud_) {
-      nav_msgs::OccupancyGrid map_msg;
-      bool map_ok = false;
-      {
-        std::lock_guard<std::mutex> lock(occ_grid_mutex_);
-        if (has_occ_grid_) {
-          map_msg = latest_occ_grid_;
-          map_ok = true;
-        }
-      }
-
-      if (map_ok && map_msg.info.width > 0 && map_msg.info.height > 0 &&
-          !map_msg.data.empty() && map_msg.header.frame_id == "map") {
-
-        const double res = map_msg.info.resolution;
-        const int map_w = static_cast<int>(map_msg.info.width);
-        const int map_h = static_cast<int>(map_msg.info.height);
-        const double origin_x = map_msg.info.origin.position.x;
-        const double origin_y = map_msg.info.origin.position.y;
-
-        int ix_min = std::max(0, static_cast<int>(std::floor((x_lower_ - origin_x) / res)));
-        int ix_max = std::min(map_w - 1, static_cast<int>(std::floor((x_upper_ - origin_x) / res)));
-        int iy_min = std::max(0, static_cast<int>(std::floor((y_lower_ - origin_y) / res)));
-        int iy_max = std::min(map_h - 1, static_cast<int>(std::floor((y_upper_ - origin_y) / res)));
-
-        if (!(ix_min > ix_max || iy_min > iy_max)) {
-          for (int ix = ix_min; ix <= ix_max; ix += occ_grid_stride_) {
-            for (int iy = iy_min; iy <= iy_max; iy += occ_grid_stride_) {
-              const int map_idx = iy * map_w + ix;
-              if (map_idx < 0 || map_idx >= static_cast<int>(map_msg.data.size())) continue;
-
-              const int8_t occ = map_msg.data[map_idx];
-              if (occ < occ_grid_threshold_) continue;
-
-              const double wx = origin_x + (static_cast<double>(ix) + 0.5) * res;
-              const double wy = origin_y + (static_cast<double>(iy) + 0.5) * res;
-              const Eigen::Vector2d coord(wx, wy);
-
-              if (!isInGloMap(coord)) continue;
-
-              const Eigen::Vector2i idx = coord2gridIndex(coord);
-              gridmap_[Index2Vectornum(idx)] = Occupied;
-            }
-          }
-        }
-      }
-    }
   }
+
 
   has_map_ = true;
   esdf_need_update_ = true;
@@ -363,15 +168,19 @@ void SDFmap::updateOccupancyCallback(const ros::TimerEvent& /*event*/){
 
 void SDFmap::raycastProcess(){
   int points_cnt = cloud_.points.size();
-
+  
   update_odom_ = odom_pos_.head(2);
   Eigen::Vector2d cur_point;
   int vox_idx;
   double length;
 
+  Eigen::Vector3d ray_pt;
+  Eigen::Vector2d half = Eigen::Vector2d(0.5, 0.5);
+
+  RayCaster raycaster;
+
   for (int i = 0; i < points_cnt; ++i) {
     cur_point << cloud_.points[i].x, cloud_.points[i].y;
-
     if(!isInGloMap(cur_point)){
       cur_point = closetPointInMap(cur_point, update_odom_);
       length = (cur_point - update_odom_).norm();
@@ -389,14 +198,14 @@ void SDFmap::raycastProcess(){
         vox_idx = setCacheOccupancy(cur_point, 1);
       }
     }
-
-    std::vector<Eigen::Vector2i> line =
-        getGridsBetweenPoints2D(coord2gridIndex(update_odom_), coord2gridIndex(cur_point));
-
+    std::vector<Eigen::Vector2i> line = getGridsBetweenPoints2D(coord2gridIndex(update_odom_), coord2gridIndex(cur_point));
+    
     int size = line.size() - 1;
-    for (int i = 0; i < size; i++) {
+
+    for (int i=0; i<size; i++) {
       vox_idx = setCacheOccupancy(line[i], 0);
     }
+
   }
 
   updateOccupancyMap();
@@ -409,25 +218,25 @@ void SDFmap::cirSupRaycastProcess(){
   int vox_idx;
 
   std::vector<Eigen::Vector2d> cir_points;
-  for(double x = odom_pos_.x() - detection_range_; x < odom_pos_.x() + detection_range_ + 1e-10;  x += 2 * detection_range_){
-    for(double y = odom_pos_.y() - detection_range_; y < odom_pos_.y() + detection_range_ + 1e-10;  y += grid_interval_){
-      cir_points.emplace_back(x, y);
+  for(double x = odom_pos_.x() - detection_range_; x < odom_pos_.x() + detection_range_+1e-10;  x += 2*detection_range_){
+    for(double y = odom_pos_.y() - detection_range_; y < odom_pos_.y() + detection_range_+1e-10;  y += grid_interval_){
+      cir_points.emplace_back(x,y);
     }
   }
-  for(double y = odom_pos_.y() - detection_range_; y < odom_pos_.y() + detection_range_ + 1e-10;  y += 2 * detection_range_){
-    for(double x = odom_pos_.x() - detection_range_; x < odom_pos_.x() + detection_range_ + 1e-10;  x += grid_interval_){
-      cir_points.emplace_back(x, y);
+  for(double y = odom_pos_.y() - detection_range_; y < odom_pos_.y() + detection_range_+1e-10;  y += 2*detection_range_){
+    for(double x = odom_pos_.x() - detection_range_; x < odom_pos_.x() + detection_range_+1e-10;  x += grid_interval_){
+      cir_points.emplace_back(x,y);
     }
   }
 
   RayCaster raycaster;
 
-  for(auto cir_point : cir_points){
-
+  for(auto cir_point:cir_points){
+   
     if(hrz_limited_){
       double angle = atan2(cir_point.y() - odom_pos_.y(), cir_point.x() - odom_pos_.x());
       angle = normalize_angle(angle - odom_pos_.z());
-      if(angle < -hrz_laser_range_dgr_ / 2.2 || angle > hrz_laser_range_dgr_ / 2.2){
+      if(angle < -hrz_laser_range_dgr_/2.2 || angle >hrz_laser_range_dgr_/2.2){
         continue;
       }
     }
@@ -442,8 +251,7 @@ void SDFmap::cirSupRaycastProcess(){
     }
 
     std::vector<Eigen::Vector2i> line;
-    raycaster.setInput(Eigen::Vector3d(cir_point.x(), cir_point.y(), 0.1) / grid_interval_,
-                       Eigen::Vector3d(update_odom_.x(), update_odom_.y(), 0.1) / grid_interval_);
+    raycaster.setInput(Eigen::Vector3d(cir_point.x(), cir_point.y(), 0.1) / grid_interval_, Eigen::Vector3d(update_odom_.x(), update_odom_.y(), 0.1) / grid_interval_);
 
     bool occ = false;
     Eigen::Vector3d ray_pt;
@@ -464,12 +272,14 @@ void SDFmap::cirSupRaycastProcess(){
       }
     }
     if(occ) continue;
-
-    int size = line.size() - 1;
-    for (int i = 0; i < size; i++) {
+    
+    int size = line.size()-1;
+    for (int i=0; i<size; i++) {
       vox_idx = setCacheOccupancy(line[i], 0);
     }
   }
+
+  // updateOccupancyMap();
 
   Eigen::Vector2i min_id, max_id;
   min_id = coord2gridIndex(Eigen::Vector2d(x_lower_, y_lower_));
@@ -481,7 +291,7 @@ void SDFmap::cirSupRaycastProcess(){
     cache_voxel_.pop();
 
     double log_odds_update =
-      count_hit_[idx_ctns] >= count_hit_and_miss_[idx_ctns] - 4 * count_hit_[idx_ctns] ?
+      count_hit_[idx_ctns] >= count_hit_and_miss_[idx_ctns] - 4*count_hit_[idx_ctns] ?
       prob_hit_log_ :
       prob_miss_log_;
 
@@ -496,16 +306,16 @@ void SDFmap::cirSupRaycastProcess(){
       continue;
     }
 
-    bool in_local = idx(0) >= min_id(0) && idx(0) <= max_id(0) &&
-                    idx(1) >= min_id(1) && idx(1) <= max_id(1);
+    bool in_local = idx(0) >= min_id(0) && idx(0) <= max_id(0) && idx(1) >= min_id(1) && idx(1) <= max_id(1);
     if (!in_local) {
       occupancy_map_[idx_ctns] = clamp_min_log_;
     }
 
     occupancy_map_[idx_ctns] =
         std::min(std::max(occupancy_map_[idx_ctns] + log_odds_update, clamp_min_log_),
-                 clamp_max_log_);
+                clamp_max_log_);
   }
+
 }
 
 void SDFmap::updateOccupancyMap(){
@@ -519,7 +329,7 @@ void SDFmap::updateOccupancyMap(){
     cache_voxel_.pop();
 
     double log_odds_update =
-      count_hit_[idx_ctns] >= count_hit_and_miss_[idx_ctns] - 3 * count_hit_[idx_ctns] ?
+      count_hit_[idx_ctns] >= count_hit_and_miss_[idx_ctns] - 3*count_hit_[idx_ctns] ?
       prob_hit_log_ :
       prob_miss_log_;
 
@@ -532,23 +342,22 @@ void SDFmap::updateOccupancyMap(){
       continue;
     }
 
-    bool in_local = idx(0) >= min_id(0) && idx(0) <= max_id(0) &&
-                    idx(1) >= min_id(1) && idx(1) <= max_id(1);
+    bool in_local = idx(0) >= min_id(0) && idx(0) <= max_id(0) && idx(1) >= min_id(1) && idx(1) <= max_id(1);
     if (!in_local) {
       occupancy_map_[idx_ctns] = clamp_min_log_;
     }
 
     occupancy_map_[idx_ctns] =
         std::min(std::max(occupancy_map_[idx_ctns] + log_odds_update, clamp_min_log_),
-                 clamp_max_log_);
+                clamp_max_log_);
   }
 }
 
 void SDFmap::RemoveOutliers(){
   std::vector<Eigen::Vector2d> cir_points;
-  for(double x = odom_pos_.x() - detection_range_; x < odom_pos_.x() + detection_range_ + 1e-10;  x += grid_interval_){
-    for(double y = odom_pos_.y() - detection_range_; y < odom_pos_.y() + detection_range_ + 1e-10;  y += grid_interval_){
-      cir_points.emplace_back(x, y);
+  for(double x = odom_pos_.x() - detection_range_; x < odom_pos_.x() + detection_range_+1e-10;  x += grid_interval_){
+    for(double y = odom_pos_.y() - detection_range_; y < odom_pos_.y() + detection_range_+1e-10;  y += grid_interval_){
+      cir_points.emplace_back(x,y);
     }
   }
 
@@ -556,28 +365,28 @@ void SDFmap::RemoveOutliers(){
   double xup = global_x_upper_ - grid_interval_;
   double ylow = global_y_lower_ + grid_interval_;
   double yup = global_y_upper_ - grid_interval_;
-
-  for(auto cir_point : cir_points){
+  for(auto cir_point:cir_points){
     if(cir_point.x() > xlow && cir_point.x() < xup && cir_point.y() > ylow && cir_point.y() < yup){
       if(gridmap_[Index2Vectornum(coord2gridIndex(cir_point))] == Unknown){
-        if(gridmap_[Index2Vectornum(coord2gridIndex(cir_point)) + 1] == Unoccupied &&
-           gridmap_[Index2Vectornum(coord2gridIndex(cir_point)) - 1] == Unoccupied &&
-           gridmap_[Index2Vectornum(coord2gridIndex(cir_point)) + GLY_SIZE_] == Unoccupied &&
-           gridmap_[Index2Vectornum(coord2gridIndex(cir_point)) - GLY_SIZE_] == Unoccupied){
+        if(gridmap_[Index2Vectornum(coord2gridIndex(cir_point))+1] == Unoccupied && 
+           gridmap_[Index2Vectornum(coord2gridIndex(cir_point))-1] == Unoccupied && 
+           gridmap_[Index2Vectornum(coord2gridIndex(cir_point))+GLY_SIZE_] == Unoccupied && 
+           gridmap_[Index2Vectornum(coord2gridIndex(cir_point))-GLY_SIZE_] == Unoccupied){
           gridmap_[Index2Vectornum(coord2gridIndex(cir_point))] = Unoccupied;
         }
       }
     }
+    
   }
-
   Eigen::Vector2i idx = coord2gridIndex(Eigen::Vector2d(odom_pos_.x(), odom_pos_.y()));
-  for(int i = -1; i <= 1; i++){
-    for(int j = -1; j <= 1; j++){
-      if(gridmap_[Index2Vectornum(idx.x() + i, idx.y() + j)] == Unknown){
-        gridmap_[Index2Vectornum(idx.x() + i, idx.y() + j)] = Unoccupied;
+  for(int i=-1; i<=1; i++){
+    for(int j=-1; j<=1; j++){
+      if(gridmap_[Index2Vectornum(idx.x()+i, idx.y()+j)] == Unknown){
+        gridmap_[Index2Vectornum(idx.x()+i, idx.y()+j)] = Unoccupied;
       }
     }
   }
+
 }
 
 int SDFmap::setCacheOccupancy(Eigen::Vector2d pos, int occ) {
@@ -598,6 +407,7 @@ int SDFmap::setCacheOccupancy(Eigen::Vector2d pos, int occ) {
   return idx_ctns;
 }
 
+
 int SDFmap::setCacheOccupancy(Eigen::Vector2i idx, int occ) {
   if (occ != 1 && occ != 0) return -1;
   if(idx.x() < 0 || idx.x() >= GLX_SIZE_ || idx.y() < 0 || idx.y() >= GLY_SIZE_) return -1;
@@ -614,33 +424,34 @@ int SDFmap::setCacheOccupancy(Eigen::Vector2i idx, int occ) {
   return idx_ctns;
 }
 
+
 std::vector<Eigen::Vector2i> SDFmap::getGridsBetweenPoints2D(const Eigen::Vector2i &start, const Eigen::Vector2i &end){
-  std::vector<Eigen::Vector2i> line;
+    std::vector<Eigen::Vector2i> line;
+    
+    int dx = abs(end.x() - start.x());
+    int dy = abs(end.y() - start.y());
+    int sx = (start.x() < end.x()) ? 1 : -1;
+    int sy = (start.y() < end.y()) ? 1 : -1;
+    int err = dx - dy;
 
-  int dx = abs(end.x() - start.x());
-  int dy = abs(end.y() - start.y());
-  int sx = (start.x() < end.x()) ? 1 : -1;
-  int sy = (start.y() < end.y()) ? 1 : -1;
-  int err = dx - dy;
+    double x0 = start.x();
+    double y0 = start.y();
 
-  double x0 = start.x();
-  double y0 = start.y();
-
-  while (true) {
-    line.emplace_back(x0, y0);
-    if (x0 == end.x() && y0 == end.y()) break;
-    int e2 = 2 * err;
-    if (e2 > -dy) {
-      err -= dy;
-      x0 += sx;
+    while (true) {
+        line.emplace_back(x0, y0);
+        if (x0 == end.x() && y0 == end.y()) break;
+        int e2 = 2 * err;
+        if (e2 > -dy) {
+            err -= dy;
+            x0 += sx;
+        }
+        if (e2 < dx) {
+            err += dx;
+            y0 += sy;
+        }
     }
-    if (e2 < dx) {
-      err += dx;
-      y0 += sy;
-    }
-  }
 
-  return line;
+    return line;
 }
 
 void SDFmap::updateESDFCallback(const ros::TimerEvent& /*event*/){
@@ -649,11 +460,16 @@ void SDFmap::updateESDFCallback(const ros::TimerEvent& /*event*/){
 
   has_esdf_ = true;
   esdf_need_update_ = false;
+  // ROS_WARN_THROTTLE(1.0, "odom_pos: %.3f %.3f %.3f, esdf_need_update=%d occ_need_update=%d cloud=%zu",
+  //                 odom_pos_.x(), odom_pos_.y(), odom_pos_.z(),
+  //                 (int)esdf_need_update_, (int)occ_need_update_, cloud_.points.size());
+
 }
 
 void SDFmap::visCallback(const ros::TimerEvent& /*event*/){
   if(has_map_){
     publish_gridmap();
+    // exit(0);
   }
   if(has_esdf_){
     publish_ESDF();
@@ -662,19 +478,19 @@ void SDFmap::visCallback(const ros::TimerEvent& /*event*/){
   }
 }
 
-inline void SDFmap::grid_insertbox(Eigen::Vector3d location, Eigen::Matrix3d euler, Eigen::Vector3d size){
+inline void SDFmap::grid_insertbox(Eigen::Vector3d location,Eigen::Matrix3d euler,Eigen::Vector3d size){
   Eigen::Vector3d x(1,0,0);
   Eigen::Vector3d y(0,1,0);
   Eigen::Vector3d z(0,0,1);
-  x  = euler * x;
-  y  = euler * y;
-  z  = euler * z;
+  x  = euler*x;
+  y  = euler*y;
+  z  = euler*z;
 
   float insert_interval = 0.5;
-  for(float i = -size.x() / 2; i <= size.x() / 2; i += grid_interval_ * insert_interval)
-    for(float j = -size.y() / 2; j <= size.y() / 2; j += grid_interval_ * insert_interval)
-      for(float k = -size.z() / 2; k <= size.z() / 2; k += grid_interval_ * insert_interval){
-        Eigen::Vector3d point = location + i * x + j * y + k * z;
+  for(float i=-size.x()/2;i<=size.x()/2;i+=grid_interval_*insert_interval)
+    for(float j=-size.y()/2;j<=size.y()/2;j+=grid_interval_*insert_interval)
+      for(float k=-size.z()/2;k<=size.z()/2;k+=grid_interval_*insert_interval){
+        Eigen::Vector3d point = location+i*x+j*y+k*z;
         setObs(point);
       }
 }
@@ -696,7 +512,7 @@ Eigen::Vector2d SDFmap::gridIndex2coordd(const int &x, const int &y){
 Eigen::Vector2i SDFmap::coord2gridIndex(const Eigen::Vector2d &pt){
   Eigen::Vector2i idx;
   idx << std::min(std::max(int((pt(0) - global_x_lower_) * inv_grid_interval_), 0), GLX_SIZE_ - 1),
-         std::min(std::max(int((pt(1) - global_y_lower_) * inv_grid_interval_), 0), GLY_SIZE_ - 1);
+      std::min(std::max(int((pt(1) - global_y_lower_) * inv_grid_interval_), 0), GLY_SIZE_ - 1);
   return idx;
 }
 
@@ -704,7 +520,7 @@ void SDFmap::setObs(const Eigen::Vector3d coord){
   float coord_x = coord.x();
   float coord_y = coord.y();
   if (coord_x < global_x_lower_ || coord_y < global_y_lower_ ||
-      coord_x >= global_x_upper_ || coord_y >= global_y_upper_)
+      coord_x >= global_x_upper_ || coord_y >= global_y_upper_ )
     return;
   int idx_x = static_cast<int>((coord_x - global_x_lower_) * inv_grid_interval_);
   int idx_y = static_cast<int>((coord_y - global_y_lower_) * inv_grid_interval_);
@@ -715,7 +531,7 @@ void SDFmap::setObs(const Eigen::Vector2d coord){
   float coord_x = coord.x();
   float coord_y = coord.y();
   if (coord_x < global_x_lower_ || coord_y < global_y_lower_ ||
-      coord_x >= global_x_upper_ || coord_y >= global_y_upper_)
+      coord_x >= global_x_upper_ || coord_y >= global_y_upper_ )
     return;
   int idx_x = static_cast<int>((coord_x - global_x_lower_) * inv_grid_interval_);
   int idx_y = static_cast<int>((coord_y - global_y_lower_) * inv_grid_interval_);
@@ -740,16 +556,22 @@ int SDFmap::Index2Vectornum(const Eigen::Vector2i &index){
 void SDFmap::publish_gridmap(){
   pcl::PointCloud<pcl::PointXYZI> cloud_vis;
   sensor_msgs::PointCloud2 map_vis;
-
-  for(int idx = 1; idx < GLXY_SIZE_; idx++){
-    if(gridmap_[idx] == Occupied){
+  for(int idx = 1;idx < GLXY_SIZE_;idx++){
+    // if(gridmap_[idx]==Unoccupied){
+    //   Eigen::Vector2d corrd = gridIndex2coordd(vectornum2gridIndex(idx));
+    //   pcl::PointXYZI pt;
+    //   pt.x = corrd.x(); pt.y = corrd.y(); pt.z = 0.1;
+    //   pt.intensity = 8.0;
+    //   cloud_vis.points.push_back(pt);
+    // }
+    if(gridmap_[idx]==Occupied){
       Eigen::Vector2d corrd = gridIndex2coordd(vectornum2gridIndex(idx));
       pcl::PointXYZI pt;
       pt.x = corrd.x(); pt.y = corrd.y(); pt.z = 0.1;
       pt.intensity = 0.0;
       cloud_vis.points.push_back(pt);
     }
-    if(gridmap_[idx] == Unknown){
+    if(gridmap_[idx]==Unknown){
       Eigen::Vector2d corrd = gridIndex2coordd(vectornum2gridIndex(idx));
       pcl::PointXYZI pt;
       pt.x = corrd.x(); pt.y = corrd.y(); pt.z = 0.1;
@@ -772,24 +594,25 @@ void SDFmap::publish_gridmap(){
 }
 
 uint8_t SDFmap::CheckCollisionBycoord(const Eigen::Vector2d &pt){
-  if(pt.x() > global_x_upper_ || pt.x() < global_x_lower_ || pt.y() > global_y_upper_ || pt.y() < global_y_lower_){
+  if(pt.x()>global_x_upper_||pt.x()<global_x_lower_||pt.y()>global_y_upper_||pt.y()<global_y_lower_){
+    // ROS_ERROR("[CheckCollisionBycoord], coord out of map!!! %f %f",pt.x(),pt.y());
     return Unknown;
   }
   Eigen::Vector2i index = coord2gridIndex(pt);
   return gridmap_[index.x() * GLY_SIZE_ + index.y()];
 }
 
-uint8_t SDFmap::CheckCollisionBycoord(const double ptx, const double pty){
-  if(ptx > global_x_upper_ || ptx < global_x_lower_ || pty > global_y_upper_ || pty < global_y_lower_){
+uint8_t SDFmap::CheckCollisionBycoord(const double ptx,const double pty){
+  if(ptx>global_x_upper_||ptx<global_x_lower_||pty>global_y_upper_||pty<global_y_lower_){
+    // ROS_ERROR("[CheckCollisionBycoord], coord out of map!!! %f %f %f",ptx,pty);
     return Unknown;
   }
-  Eigen::Vector2i index = coord2gridIndex(Eigen::Vector2d(ptx, pty));
+  Eigen::Vector2i index = coord2gridIndex(Eigen::Vector2d(ptx,pty));
   return gridmap_[index.x() * GLY_SIZE_ + index.y()];
 }
 
 bool SDFmap::isInGloMap(const Eigen::Vector2d &pt){
-  return pt.x() < global_x_upper_ && pt.x() > global_x_lower_ &&
-         pt.y() < global_y_upper_ && pt.y() > global_y_lower_;
+  return pt.x() < global_x_upper_ && pt.x() > global_x_lower_ && pt.y() < global_y_upper_ && pt.y() > global_y_lower_;
 }
 
 Eigen::Vector2d SDFmap::closetPointInMap(const Eigen::Vector2d &pt, const Eigen::Vector2d &pos){
@@ -801,6 +624,7 @@ Eigen::Vector2d SDFmap::closetPointInMap(const Eigen::Vector2d &pt, const Eigen:
 
   for (int i = 0; i < 2; ++i) {
     if (fabs(diff[i]) > 0) {
+
       double t1 = max_tc[i] / diff[i];
       if (t1 > 0 && t1 < min_t) min_t = t1;
 
@@ -812,6 +636,8 @@ Eigen::Vector2d SDFmap::closetPointInMap(const Eigen::Vector2d &pt, const Eigen:
   return pos + (min_t - 1e-3) * diff;
 }
 
+
+
 void SDFmap::updateESDF2d(){
   Eigen::Vector2i min_esdf(
       floor(std::max(0.0, odom_pos_.x() - detection_range_ - global_x_lower_) * inv_grid_interval_),
@@ -821,10 +647,11 @@ void SDFmap::updateESDF2d(){
       ceil(std::min(global_x_upper_ - global_x_lower_, odom_pos_.x() + detection_range_ - global_x_lower_) * inv_grid_interval_) - 1,
       ceil(std::min(global_y_upper_ - global_y_lower_, odom_pos_.y() + detection_range_ - global_y_lower_) * inv_grid_interval_) - 1);
 
-  min_esdf.x() = std::max(0, std::min(min_esdf.x(), GLX_SIZE_ - 1));
-  min_esdf.y() = std::max(0, std::min(min_esdf.y(), GLY_SIZE_ - 1));
-  max_esdf.x() = std::max(0, std::min(max_esdf.x(), GLX_SIZE_ - 1));
-  max_esdf.y() = std::max(0, std::min(max_esdf.y(), GLY_SIZE_ - 1));
+  // 防御：保证 min<=max
+  min_esdf.x() = std::max(0, std::min(min_esdf.x(), GLX_SIZE_-1));
+  min_esdf.y() = std::max(0, std::min(min_esdf.y(), GLY_SIZE_-1));
+  max_esdf.x() = std::max(0, std::min(max_esdf.x(), GLX_SIZE_-1));
+  max_esdf.y() = std::max(0, std::min(max_esdf.y(), GLY_SIZE_-1));
 
   const int update_X_SIZE = max_esdf.x() - min_esdf.x();
   const int update_Y_SIZE = max_esdf.y() - min_esdf.y();
@@ -839,7 +666,7 @@ void SDFmap::updateESDF2d(){
   std::vector<double> distance_buffer(update_XY_SIZE, 0.0);
   std::vector<double> distance_buffer_neg(update_XY_SIZE, 0.0);
 
-  // positive DT
+  // ========== positive DT (outside obstacles) ==========
   for (int x = 0; x <= update_X_SIZE; x++) {
     fillESDF(
       [&](int y) {
@@ -860,7 +687,7 @@ void SDFmap::updateESDF2d(){
       0, update_X_SIZE, X);
   }
 
-  // negative DT
+  // ========== negative DT (inside obstacles) ==========
   for (int x = 0; x <= update_X_SIZE; x++) {
     fillESDF(
       [&](int y) {
@@ -882,7 +709,7 @@ void SDFmap::updateESDF2d(){
       0, update_X_SIZE, X);
   }
 
-  // combine
+  // ========== combine ==========
   for (int x = 0; x <= update_X_SIZE; x++) {
     for (int y = 0; y <= update_Y_SIZE; y++) {
       const int global_idx = (x + min_esdf.x()) * GLY_SIZE_ + (y + min_esdf.y());
@@ -895,6 +722,7 @@ void SDFmap::updateESDF2d(){
     }
   }
 }
+
 
 template <typename F_get_val, typename F_set_val>
 void SDFmap::fillESDF(F_get_val f_get_val, F_set_val f_set_val, int start, int end, int dim_size) {
@@ -931,21 +759,20 @@ void SDFmap::fillESDF(F_get_val f_get_val, F_set_val f_set_val, int start, int e
   }
 }
 
+
 void SDFmap::publish_ESDF(){
   pcl::PointCloud<pcl::PointXYZI> cloud_vis;
   sensor_msgs::PointCloud2 surf_vis;
   const double min_dist = 0.0;
   const double max_dist = 5.0;
   int size = distance_buffer_all_.size();
-
-  for(int i = 1; i < size; i++){
+  for(int i = 1; i< size;i++){
     Eigen::Vector2d coord = gridIndex2coordd(vectornum2gridIndex(i));
     pcl::PointXYZI pt;
-    pt.x = coord.x(); pt.y = coord.y(); pt.z = 0.0;
-    pt.intensity = std::max(min_dist, std::min(distance_buffer_all_[i], max_dist));
+    pt.x = coord.x();pt.y = coord.y();pt.z = 0.0;
+    pt.intensity = std::max(min_dist, std::min(distance_buffer_all_[i],max_dist));
     cloud_vis.points.push_back(pt);
   }
-
   cloud_vis.width = cloud_vis.points.size();
   cloud_vis.height = 1;
   cloud_vis.is_dense = true;
@@ -955,10 +782,14 @@ void SDFmap::publish_ESDF(){
 }
 
 void SDFmap::publish_Neighboring_PC(){
-  pcl::PointCloud<pcl::PointXYZ> cloud_vis;
+  pcl::PointCloud<pcl::PointXYZ> cloud_vis;   // 只含 x y z
   sensor_msgs::PointCloud2 surf_vis;
-  const double r1 = r_min_ * r_min_;
-  const double r2 = r_max_ * r_max_;
+
+  const double r_min = 2;   
+  const double r_max = 2.1;   
+  const double safe_esdf = 2.0;   
+  const double r1 = r_min * r_min;
+  const double r2 = r_max * r_max;
 
   const int size = distance_buffer_all_.size();
   if(size <= 1) return;
@@ -967,18 +798,18 @@ void SDFmap::publish_Neighboring_PC(){
 
   for(int i = 1; i < size; i++){
     const double d = distance_buffer_all_[i];
-    if(d <= safe_dis_) continue;
+    if(d <= safe_esdf) continue;
 
     const Eigen::Vector2d coord = gridIndex2coordd(vectornum2gridIndex(i));
 
     const double dx = coord.x() - odom_pos_.x();
     const double dy = coord.y() - odom_pos_.y();
-    if(dx * dx + dy * dy > r2 || dx * dx + dy * dy < r1) continue;
-
+    if(dx*dx + dy*dy > r2 || dx*dx + dy*dy < r1) continue;
+ 
     pcl::PointXYZ pt;
     pt.x = coord.x();
     pt.y = coord.y();
-    pt.z = 0.0;
+    pt.z = 0.0;   // 固定 0，当作二维点
     cloud_vis.points.push_back(pt);
   }
 
@@ -993,10 +824,16 @@ void SDFmap::publish_Neighboring_PC(){
 }
 
 inline double SDFmap::getDistance(const Eigen::Vector2i& id){
-  return distance_buffer_all_[Index2Vectornum(id[0], id[1])];
+  // if(distance_buffer_all_[Index2Vectornum(id.x(), id.y())]>5){
+  //   ROS_ERROR("out of map!!  %d  %d   distance:%f",id.x(),id.y(),distance_buffer_all_[Index2Vectornum(id[0],id[1])]);
+  // }
+  return distance_buffer_all_[Index2Vectornum(id[0],id[1])];
 }
 
 inline double SDFmap::getDistance(const int& idx, const int& idy){
+  // if(distance_buffer_all_[Index2Vectornum(idx, idy)]>5){
+  //   ROS_ERROR("out of map!!  %d  %d  distance:%f",idx,idy,distance_buffer_all_[Index2Vectornum(idx, idy)]);
+  // }
   return distance_buffer_all_[Index2Vectornum(idx, idy)];
 }
 
@@ -1008,19 +845,22 @@ inline Eigen::Vector2i SDFmap::ESDFcoord2gridIndex(const Eigen::Vector2d &pt){
 }
 
 double SDFmap::getDistWithGradBilinear(const Eigen::Vector2d &pos, Eigen::Vector2d& grad){
-  if(pos.x() < global_x_lower_ || pos.y() < global_y_lower_ || pos.x() > global_x_upper_ || pos.y() > global_y_upper_){
+  if(pos.x()<global_x_lower_||pos.y()<global_y_lower_||pos.x()>global_x_upper_||pos.y()>global_y_upper_){
     grad.setZero();
+    // ROS_ERROR("[getDistWithGradBilinear], coord out of map!!! pos:%f  %f  %f",pos.x(),pos.y(),pos.z());
     return 100;
   }
   Eigen::Vector2d pos_m = pos;
   Eigen::Vector2i idx = ESDFcoord2gridIndex(pos_m);
-  if(idx.x() >= GLX_SIZE_ - 1 || idx.y() >= GLY_SIZE_ - 1){
+  if(idx.x()>=GLX_SIZE_-1||idx.y()>=GLY_SIZE_-1){
     grad.setZero();
+    // ROS_ERROR("[getDistWithGradBilinear], coord out of map!!! idx:%d  %d  %d",idx.x(),idx.y(),idx.z());
     return 100;
   }
 
   Eigen::Vector2d idx_pos = gridIndex2coordd(idx);
   Eigen::Vector2d diff = (pos - idx_pos) * inv_grid_interval_;
+
 
   double values[2][2];
   for (int x = 0; x < 2; x++) {
@@ -1041,19 +881,22 @@ double SDFmap::getDistWithGradBilinear(const Eigen::Vector2d &pos, Eigen::Vector
 }
 
 double SDFmap::getDistWithGradBilinear(const Eigen::Vector2d &pos, Eigen::Vector2d& grad, const double& mindis){
-  if(pos.x() < global_x_lower_ || pos.y() < global_y_lower_ || pos.x() > global_x_upper_ || pos.y() > global_y_upper_){
+  if(pos.x()<global_x_lower_||pos.y()<global_y_lower_||pos.x()>global_x_upper_||pos.y()>global_y_upper_){
     grad.setZero();
+    // ROS_ERROR("[getDistWithGradBilinear], coord out of map!!! pos:%f  %f  %f",pos.x(),pos.y(),pos.z());
     return 1e10;
   }
   Eigen::Vector2d pos_m = pos;
   Eigen::Vector2i idx = ESDFcoord2gridIndex(pos_m);
-  if(idx.x() >= GLX_SIZE_ - 1 || idx.y() >= GLY_SIZE_ - 1){
+  if(idx.x()>=GLX_SIZE_-1||idx.y()>=GLY_SIZE_-1){
     grad.setZero();
+    // ROS_ERROR("[getDistWithGradBilinear], coord out of map!!! idx:%d  %d  %d",idx.x(),idx.y(),idx.z());
     return 1e10;
   }
 
   Eigen::Vector2d idx_pos = gridIndex2coordd(idx);
   Eigen::Vector2d diff = (pos - idx_pos) * inv_grid_interval_;
+
 
   double values[2][2];
   for (int x = 0; x < 2; x++) {
@@ -1078,17 +921,18 @@ double SDFmap::getDistWithGradBilinear(const Eigen::Vector2d &pos, Eigen::Vector
 }
 
 double SDFmap::getDistWithGradBilinear(const Eigen::Vector2d &pos){
-  if(pos.x() < global_x_lower_ || pos.y() < global_y_lower_ || pos.x() > global_x_upper_ || pos.y() > global_y_upper_){
+  if(pos.x()<global_x_lower_||pos.y()<global_y_lower_||pos.x()>global_x_upper_||pos.y()>global_y_upper_){
     return 1e10;
   }
   Eigen::Vector2d pos_m = pos;
   Eigen::Vector2i idx = ESDFcoord2gridIndex(pos_m);
-  if(idx.x() >= GLX_SIZE_ - 1 || idx.y() >= GLY_SIZE_ - 1){
+  if(idx.x()>=GLX_SIZE_-1||idx.y()>=GLY_SIZE_-1){
     return 1e10;
   }
 
   Eigen::Vector2d idx_pos = gridIndex2coordd(idx);
   Eigen::Vector2d diff = (pos - idx_pos) * inv_grid_interval_;
+
 
   double values[2][2];
   for (int x = 0; x < 2; x++) {
@@ -1102,11 +946,11 @@ double SDFmap::getDistWithGradBilinear(const Eigen::Vector2d &pos){
   double v1 = (1 - diff[0]) * values[0][1] + diff[0] * values[1][1];
   double dist = (1 - diff[1]) * v0 + diff[1] * v1;
 
-  return dist;
+  return dist; 
 }
 
 double SDFmap::getDistanceReal(const Eigen::Vector2d& pos){
-  if(pos.x() < global_x_lower_ || pos.y() < global_y_lower_ || pos.x() > global_x_upper_ || pos.y() > global_y_upper_){
+  if(pos.x()<global_x_lower_||pos.y()<global_y_lower_||pos.x()>global_x_upper_||pos.y()>global_y_upper_){
     return 10000;
   }
   Eigen::Vector2i idx = coord2gridIndex(pos);
@@ -1114,14 +958,16 @@ double SDFmap::getDistanceReal(const Eigen::Vector2d& pos){
 }
 
 double SDFmap::getUnkonwnGradBilinear(const Eigen::Vector2d &pos, Eigen::Vector2d& grad){
-  if(pos.x() < global_x_lower_ || pos.y() < global_y_lower_ || pos.x() > global_x_upper_ || pos.y() > global_y_upper_){
+  if(pos.x()<global_x_lower_||pos.y()<global_y_lower_||pos.x()>global_x_upper_||pos.y()>global_y_upper_){
     grad.setZero();
+    // ROS_ERROR("[getDistWithGradBilinear], coord out of map!!! pos:%f  %f  %f",pos.x(),pos.y(),pos.z());
     return 100;
   }
   Eigen::Vector2d pos_m = pos;
   Eigen::Vector2i idx = coord2gridIndex(pos_m);
-  if(idx.x() >= GLX_SIZE_ - 1 || idx.y() >= GLY_SIZE_ - 1){
+  if(idx.x()>=GLX_SIZE_-1||idx.y()>=GLY_SIZE_-1){
     grad.setZero();
+    // ROS_ERROR("[getDistWithGradBilinear], coord out of map!!! idx:%d  %d  %d",idx.x(),idx.y(),idx.z());
     return 100;
   }
 
@@ -1132,7 +978,7 @@ double SDFmap::getUnkonwnGradBilinear(const Eigen::Vector2d &pos, Eigen::Vector2
   for (int x = 0; x < 2; x++) {
     for (int y = 0; y < 2; y++) {
       Eigen::Vector2i current_idx = idx + Eigen::Vector2i(x, y);
-      values[x][y] = gridmap_[Index2Vectornum(current_idx)] == Unknown ? 1 : 0;
+      values[x][y] = gridmap_[Index2Vectornum(current_idx)]==Unknown?1:0;
     }
   }
 
@@ -1189,57 +1035,56 @@ bool SDFmap::isOccWithSafeDis(const int &idx, const int &idy, const double &safe
 }
 
 void SDFmap::publish_ESDFGrad(){
-  visualization_msgs::MarkerArray grad_all;
+    visualization_msgs::MarkerArray grad_all;
+    
+    Eigen::Vector2i min_cut(0,0);
+    Eigen::Vector2i max_cut(GLX_SIZE_-1, GLY_SIZE_-1);
 
-  Eigen::Vector2i min_cut(0,0);
-  Eigen::Vector2i max_cut(GLX_SIZE_ - 1, GLY_SIZE_ - 1);
+    for (int x = min_cut(0)+2; x < max_cut(0); x+=5)
+      for (int y = min_cut(1)+2; y < max_cut(1); y+=5) {
+        Eigen::Vector2d pos = gridIndex2coordd(x,y);        
+        Eigen::Vector2d d(0.025,0.025);
+        pos = pos + d;
+        Eigen::Vector2d grad;
+        getDistWithGradBilinear(pos,grad);
+        visualization_msgs::Marker grad_Marker;
+        grad_Marker.header.frame_id = "map";
+        grad_Marker.header.stamp = ros::Time::now();
+        grad_Marker.ns = "map";
+        grad_Marker.type = visualization_msgs::Marker::ARROW;
+        grad_Marker.action = visualization_msgs::Marker::ADD;
+        grad_Marker.id = (x+1) + (y*100000);
+        grad_Marker.pose.position.x = pos[0];
+        grad_Marker.pose.position.y = pos[1];
+        grad_Marker.pose.position.z = 0.0;
+        
+        Eigen::Quaterniond Quat;
+        Eigen::Vector3d vectorBefore(1, 0, 0);
+        Eigen::Vector3d vectorAfter(grad.x(), grad.y(), 0.0);
+        Quat = Eigen::Quaterniond::FromTwoVectors(vectorBefore, vectorAfter);
 
-  for (int x = min_cut(0) + 2; x < max_cut(0); x += 5)
-    for (int y = min_cut(1) + 2; y < max_cut(1); y += 5) {
-      Eigen::Vector2d pos = gridIndex2coordd(x, y);
-      Eigen::Vector2d d(0.025, 0.025);
-      pos = pos + d;
-      Eigen::Vector2d grad;
-      getDistWithGradBilinear(pos, grad);
+        grad_Marker.pose.orientation.w = Quat.w();
+        grad_Marker.pose.orientation.x = Quat.x();
+        grad_Marker.pose.orientation.y = Quat.y();
+        grad_Marker.pose.orientation.z = Quat.z();
 
-      visualization_msgs::Marker grad_Marker;
-      grad_Marker.header.frame_id = "map";
-      grad_Marker.header.stamp = ros::Time::now();
-      grad_Marker.ns = "map";
-      grad_Marker.type = visualization_msgs::Marker::ARROW;
-      grad_Marker.action = visualization_msgs::Marker::ADD;
-      grad_Marker.id = (x + 1) + (y * 100000);
-      grad_Marker.pose.position.x = pos[0];
-      grad_Marker.pose.position.y = pos[1];
-      grad_Marker.pose.position.z = 0.0;
+        grad_Marker.scale.x = (grad.norm()+0.01)/10.0;
+        if(grad.norm()>1000){
+          ROS_INFO("grad error!!!  position: %f  %f    grad:%f  %f   grad.norm(): %f",pos.x(),pos.y(),grad.x(),grad.y(),grad.norm());
+        }
+        grad_Marker.scale.y = 0.01;
+        grad_Marker.scale.z = 0.01;
 
-      Eigen::Quaterniond Quat;
-      Eigen::Vector3d vectorBefore(1, 0, 0);
-      Eigen::Vector3d vectorAfter(grad.x(), grad.y(), 0.0);
-      Quat = Eigen::Quaterniond::FromTwoVectors(vectorBefore, vectorAfter);
+        grad_Marker.color.r = 0.0f;
+        grad_Marker.color.g = 1.0f;
+        grad_Marker.color.b = 0.0f;
+        grad_Marker.color.a = 1.0;
+        grad_Marker.lifetime = ros::Duration(100.0);
+        grad_Marker.frame_locked = true;
 
-      grad_Marker.pose.orientation.w = Quat.w();
-      grad_Marker.pose.orientation.x = Quat.x();
-      grad_Marker.pose.orientation.y = Quat.y();
-      grad_Marker.pose.orientation.z = Quat.z();
-
-      grad_Marker.scale.x = (grad.norm() + 0.01) / 10.0;
-      if(grad.norm() > 1000){
-        ROS_INFO("grad error!!!  position: %f  %f    grad:%f  %f   grad.norm(): %f",
-                 pos.x(), pos.y(), grad.x(), grad.y(), grad.norm());
+        grad_all.markers.push_back(grad_Marker);
       }
-      grad_Marker.scale.y = 0.01;
-      grad_Marker.scale.z = 0.01;
 
-      grad_Marker.color.r = 0.0f;
-      grad_Marker.color.g = 1.0f;
-      grad_Marker.color.b = 0.0f;
-      grad_Marker.color.a = 1.0;
-      grad_Marker.lifetime = ros::Duration(100.0);
-      grad_Marker.frame_locked = true;
+    pub_gradESDF_.publish(grad_all);
 
-      grad_all.markers.push_back(grad_Marker);
-    }
-
-  pub_gradESDF_.publish(grad_all);
 }

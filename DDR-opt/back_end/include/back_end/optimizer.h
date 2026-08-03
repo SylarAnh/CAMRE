@@ -19,7 +19,7 @@
 #include <random>
 
 #include "star_convex_handle.h"
-#include "plan_env/sdf_map.h"
+#include "plan_env_compare/sdf_map.h"
 #include "front_end/traj_representation.h"
 #include <visualization_msgs/Marker.h>
 #include <visualization_msgs/MarkerArray.h>

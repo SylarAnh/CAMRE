@@ -1,7 +1,7 @@
 // #ifndef _PLAN_MANAGER_HPP_
 // #define _PLAN_MANAGER_HPP_
 
-// #include "plan_env/sdf_map.h"
+// #include "plan_env_compare/sdf_map.h"
 // #include "visualizer/visualizer.hpp"
 // #include "front_end/jps_planner/jps_planner.h"
 // #include "geometry_msgs/PoseStamped.h"
@@ -1035,7 +1035,7 @@
 #ifndef _PLAN_MANAGER_HPP_
 #define _PLAN_MANAGER_HPP_
 
-#include "plan_env/sdf_map.h"
+#include "plan_env_compare/sdf_map.h"
 #include "visualizer/visualizer.hpp"
 #include "front_end/jps_planner/jps_planner.h"
 #include "geometry_msgs/PoseStamped.h"

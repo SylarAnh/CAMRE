@@ -103,3 +103,6 @@ target_link_libraries(nmpc
   ${CERES_LIBRARIES}
   # libqdldl.so 
 )
+
+# 确保依赖的消息头（carstatemsgs 等）在本包编译前已生成，避免并行编译竞态
+add_dependencies(nmpc ${${PROJECT_NAME}_EXPORTED_TARGETS} ${catkin_EXPORTED_TARGETS})

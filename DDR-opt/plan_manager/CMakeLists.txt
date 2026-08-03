@@ -13,7 +13,7 @@ find_package(catkin REQUIRED COMPONENTS
   std_msgs
   visualization_msgs
   gazebo_msgs
-  plan_env
+  plan_env_compare
   front_end
   back_end
   carstatemsgs
@@ -27,8 +27,8 @@ find_package(PCL REQUIRED)
 catkin_package(
  INCLUDE_DIRS include
  LIBRARIES plan_manager
- CATKIN_DEPENDS carstatemsgs gazebo_ros roscpp std_msgs visualization_msgs plan_env front_end back_end mpc_controller
-#  CATKIN_DEPENDS gazebo_ros roscpp std_msgs visualization_msgs plan_env front_end
+ CATKIN_DEPENDS carstatemsgs gazebo_ros roscpp std_msgs visualization_msgs plan_env_compare front_end back_end mpc_controller
+#  CATKIN_DEPENDS gazebo_ros roscpp std_msgs visualization_msgs plan_env_compare front_end
  DEPENDS system_lib
 )
 
@@ -45,3 +45,7 @@ add_executable(global_planning src/global_planning.cpp)
 target_link_libraries(global_planning
   ${catkin_LIBRARIES}
 )
+
+
+# 确保依赖的消息头（carstatemsgs 等）在本包编译前已生成，避免并行编译竞态
+add_dependencies(global_planning ${${PROJECT_NAME}_EXPORTED_TARGETS} ${catkin_EXPORTED_TARGETS})

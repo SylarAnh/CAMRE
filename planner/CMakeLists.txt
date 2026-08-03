@@ -60,6 +60,12 @@ catkin_package(
   CATKIN_DEPENDS
   message_runtime)
 
+# 这两个 library target 在上面 add_library 声明时无法加依赖（消息生成 target 尚未定义），
+# 必须在 generate_messages() 之后补上，否则并行编译时可能在 cure_planner/PointArray.h
+# 生成之前就开始编译，导致 "No such file or directory"。
+add_dependencies(frontier_assigner_lib ${${PROJECT_NAME}_EXPORTED_TARGETS} ${catkin_EXPORTED_TARGETS})
+add_dependencies(graph_mst_lib ${${PROJECT_NAME}_EXPORTED_TARGETS} ${catkin_EXPORTED_TARGETS})
+
 
 
 add_executable(frontiers

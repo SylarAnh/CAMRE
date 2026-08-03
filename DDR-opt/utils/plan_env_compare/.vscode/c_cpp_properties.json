@@ -24,7 +24,7 @@
         "/home/weijian/CURE1/src/CURE1/DDR-opt/mpc_controller/include/**",
         "/home/weijian/CURE1/src/CURE1/multi_slam_realm/include/**",
         "/home/weijian/CURE1/src/CURE1/DDR-opt/nmpc_controller/include/**",
-        "/home/weijian/CURE1/src/CURE1/DDR-opt/utils/plan_env/include/**",
+        "/home/weijian/CURE1/src/CURE1/DDR-opt/utils/plan_env_compare/include/**",
         "/home/weijian/CURE1/src/CURE1/DDR-opt/plan_manager/include/**",
         "/home/weijian/CURE1/src/CURE1/match_mobile_robotics/ur/robotiq/robotiq_gazebo/include/**",
         "/home/weijian/CURE1/src/CURE1/DDR-opt/utils/simulator/include/**",

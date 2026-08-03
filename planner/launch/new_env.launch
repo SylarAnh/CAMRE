@@ -206,12 +206,13 @@
   <node pkg="tf2_ros" type="static_transform_publisher" name="robot3_to_robot1" args="0 0 0 0 0 0 robot_1/map robot_3/map"/>
   <node pkg="tf2_ros" type="static_transform_publisher" name="robot4_to_robot1" args="0 0 0 0 0 0 robot_1/map robot_4/map"/>
   <node pkg="tf2_ros" type="static_transform_publisher" name="map_to_r1map" args="0.0 0.0 0.0 0.0 0.0 0.0 map robot_1/map"/>
+  <node pkg="tf2_ros" type="static_transform_publisher" name="world_to_map" args="0.0 0.0 0.0 0.0 0.0 0.0 world map"/>
   <node pkg="tf2_ros" type="static_transform_publisher" name="static_tf_pub_map_to_odom1" args="0 0 0 0 0 0 robot_1/map robot_1/odom"/>
   <node pkg="tf2_ros" type="static_transform_publisher" name="static_tf_pub_map_to_odom2" args="0 0 0 0 0 0 robot_2/map robot_2/odom"/>
   <node pkg="tf2_ros" type="static_transform_publisher" name="static_tf_pub_map_to_odom3" args="0 0 0 0 0 0 robot_3/map robot_3/odom"/>
   <node pkg="tf2_ros" type="static_transform_publisher" name="static_tf_pub_map_to_odom4" args="0 0 0 0 0 0 robot_4/map robot_4/odom"/>
 
-  <node pkg="rviz" type="rviz" name="rviz" args="-d $(find cure_planner)/launch/three_robot.rviz">
+  <node pkg="rviz" type="rviz" name="rviz" args="-d $(find exploration_manager)/config/cluster_swarm_CAMRE.rviz">
   </node>
 
 </launch>

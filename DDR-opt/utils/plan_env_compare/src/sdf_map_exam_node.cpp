@@ -1,5 +1,5 @@
 
-#include "plan_env/sdf_map.h"
+#include "plan_env_compare/sdf_map.h"
 #include <ros/ros.h>
 
 int main(int argc, char** argv)

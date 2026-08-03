@@ -14,7 +14,7 @@ find_package(catkin REQUIRED COMPONENTS
   sensor_msgs
   std_msgs
   visualization_msgs
-  plan_env
+  plan_env_compare
 )
 
 find_package(cmake_modules REQUIRED)
@@ -24,7 +24,7 @@ find_package(Eigen3 REQUIRED)
 catkin_package(
  INCLUDE_DIRS include
  LIBRARIES front_end
- CATKIN_DEPENDS cv_bridge geometry_msgs roscpp sensor_msgs std_msgs visualization_msgs plan_env
+ CATKIN_DEPENDS cv_bridge geometry_msgs roscpp sensor_msgs std_msgs visualization_msgs plan_env_compare
 #  DEPENDS system_lib
 )
 
@@ -40,3 +40,7 @@ include_directories(
   ${Eigen3_INCLUDE_DIRS} 
   ${PCL_INCLUDE_DIRS}
 )
+
+
+# 确保依赖的消息头（carstatemsgs 等）在本包编译前已生成，避免并行编译竞态
+add_dependencies(front_end ${${PROJECT_NAME}_EXPORTED_TARGETS} ${catkin_EXPORTED_TARGETS})

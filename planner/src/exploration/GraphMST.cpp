@@ -30,7 +30,7 @@ public:
 
         // marker params (optional)
         pnh.param<std::string>("global_frame", global_frame_, std::string("map"));
-        pnh.param("edge_line_width", edge_line_width_, 0.05);
+        pnh.param("edge_line_width", edge_line_width_, 0.12);
         pnh.param("marker_lifetime", marker_lifetime_, 0.2);
         pnh.param("use_gradient", use_gradient_, true);
 
@@ -159,7 +159,33 @@ private:
     bool allVerticesConvexhullReady() const {
         for (bool ok : has_vertices_convexhull_) if (!ok) return false;
         return true;
-    }    
+    }
+
+    std::array<double, 3> weightToRgb(double weight)
+    {
+        if (weight > 1.0)
+        {
+            weight = 1.0;
+        }
+        else if (weight < 0.0)
+        {
+            weight = 0.0;
+        }
+        double r, g, b;
+        if (weight < 0.5)
+        { // red (1,0,0) -> yellow (1,1,0)
+            r = 1.0;
+            g = 2.0 * weight; // green goes 0 -> 1
+            b = 0.0;
+        }
+        else
+        {                             // yellow (1,1,0) -> blue (0,0,1)
+            r = 2.0 * (1.0 - weight); // red goes 1 -> 0
+            g = 1.0;
+            b = 1.0 * (weight - 0.5); // blue goes 0 -> 1
+        }
+        return {r, g, b};
+    }
 
     void publishMSTMarker(const std::vector<geometry_msgs::Pose>& poses_local,
                         const std::vector<std::vector<double>>& selected)
@@ -173,6 +199,7 @@ private:
         mk.action = visualization_msgs::Marker::ADD;
         mk.pose.orientation.w = 1.0;
         mk.scale.x = edge_line_width_;
+        mk.color.a = 1.0;
         mk.lifetime = ros::Duration(marker_lifetime_);
 
         // 如果没有边，直接发布一个空 marker，用于清除旧显示
@@ -236,37 +263,28 @@ private:
             float norm_d = static_cast<float>(std::clamp(d / d_norm, 0.0, 1.0));
 
             // --------------------------------------------------------
-            // 4) 映射为灰度
-            //    高权重 -> 黑色
-            //    低权重 -> 浅灰
-            //
-            //    gray=0   表示黑
-            //    gray=1   表示白
-            //
-            //    这里让：
-            //      norm_d = 1.0 -> gray = 0.0   (纯黑)
-            //      norm_d = 0.0 -> gray = 0.8   (浅灰)
+            // 4) 映射为彩色
+            //    weightToRgb: 红 (w=0) -> 黄 (w=0.5) -> 蓝 (w=1)
             // --------------------------------------------------------
-            float gray1 = 0.8f * (1.0f - norm_d);
+            const auto rgb1 = weightToRgb(static_cast<double>(norm_d));
 
             std_msgs::ColorRGBA c1;
-            c1.r = gray1;
-            c1.g = gray1;
-            c1.b = gray1;
+            c1.r = static_cast<float>(rgb1[0]);
+            c1.g = static_cast<float>(rgb1[1]);
+            c1.b = static_cast<float>(rgb1[2]);
             c1.a = 1.0f;
 
             std_msgs::ColorRGBA c2 = c1;
 
             // --------------------------------------------------------
             // 5) 可选渐变效果
-            //    起点颜色 c1 稍深
-            //    终点颜色 c2 稍浅
+            //    终点颜色沿色带稍微偏移，形成沿线渐变
             // --------------------------------------------------------
             if (use_gradient_) {
-                float gray2 = std::min(gray1 + 0.20f, 0.90f);
-                c2.r = gray2;
-                c2.g = gray2;
-                c2.b = gray2;
+                const auto rgb2 = weightToRgb(static_cast<double>(norm_d) + 0.10);
+                c2.r = static_cast<float>(rgb2[0]);
+                c2.g = static_cast<float>(rgb2[1]);
+                c2.b = static_cast<float>(rgb2[2]);
                 c2.a = 1.0f;
             }
 
@@ -281,7 +299,7 @@ private:
         pub_mst_edges_.publish(mk);
     }
 
-    double CalculateWeights(std::vector<geometry_msgs::Pose> poses_local, 
+    double CalculateWeights(std::vector<geometry_msgs::Pose> poses_local,
                             std::vector<std::vector<Eigen::Vector2d>>& vertices, const int& robot_i, const int& robot_j, double& los_dmin) {
         Eigen::Vector2d center = {poses_local[robot_j].position.x, poses_local[robot_j].position.y};
         Eigen::Vector2d x = {poses_local[robot_i].position.x, poses_local[robot_i].position.y};
@@ -289,13 +307,13 @@ private:
         // double sensitivity_cost = chh.sensitivityCost(x, center, vertices[robot_j]);
         // ROS_INFO("Visible cost: %f, Sensitivity cost:%f", visble_cost, sensitivity_cost);
         los_dmin =  visble_info[0];
-        if (visble_info[0] > 0) return std::numeric_limits<double>::infinity(); 
+        if (visble_info[0] > 0) return std::numeric_limits<double>::infinity();
         double d = dist2D(poses_local[robot_i], poses_local[robot_j]);
         if (max_edge_distance_ > 0.0 && d > max_edge_distance_) {
-            return d = std::numeric_limits<double>::infinity(); 
+            return d = std::numeric_limits<double>::infinity();
         }
         return d;
-    } 
+    }
 
     void timerCb(const ros::TimerEvent&) {
         auto t_total_start = std::chrono::steady_clock::now();
@@ -397,7 +415,7 @@ private:
 
     // marker configs
     std::string global_frame_{"map"};
-    double edge_line_width_{0.05};
+    double edge_line_width_{0.12};
     double marker_lifetime_{0.2};
     bool use_gradient_{true};
 

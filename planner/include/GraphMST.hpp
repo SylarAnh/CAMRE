@@ -105,7 +105,9 @@ public:
                          "Failed to find minimum spainning tree! \u001b[0m\n";
             selected_edge.reserve(edges_.size());
             for (const auto& e : edges_) {
-                selected_edge.push_back({double(e.u+1), double(e.v+1), e.w});
+                // 0-based, same as the connected path below: publishMSTMarker indexes
+                // poses_local[] with these and publishGraph adds the +1 itself.
+                selected_edge.push_back({double(e.u), double(e.v), e.w});
             }
             return false;
         }

@@ -1303,7 +1303,10 @@ std::vector<Eigen::Vector3d> MSPlanner::get_the_predicted_state_and_path(const d
     XYTheta.z() = p3.x();
     // path.push_back(XYTheta);
 
-    if_forward = final_traj_.getPos(time).y() - final_traj_.getPos(start_time).y() > 0.0? true:false;
+    // Compare arc length (sigma_2) at both ends: increasing => driving forward.
+    // Use check_time, not time: past the trajectory end the quintic extrapolates and the
+    // sign becomes meaningless, and the front end now uses this to keep a reverse leg going.
+    if_forward = final_traj_.getPos(check_time).y() - final_traj_.getPos(start_time).y() > 0.0? true:false;
     
     return path;
 }
