@@ -22,10 +22,10 @@ import time
 from copy import copy, deepcopy
 
 
-# # Add python path to header file
-# path = os.path.abspath(".")
-# print(path)
-sys.path.insert(0, "/home/weijian/LoS_constrained_navigation/catkin_ws_connectivity/src/multi_slam_realm/scripts")
+# Add this script's own directory to the python path so the sibling modules
+# (constants, functions) resolve regardless of the working directory rosrun
+# starts the node from.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 # print(sys.path)
 

@@ -40,3 +40,6 @@ include_directories(
   ${Eigen3_INCLUDE_DIRS} 
   ${PCL_INCLUDE_DIRS}
 )
+
+# front_end includes plan_env/sdf_map.h, which pulls in carstatemsgs headers.
+add_dependencies(front_end ${catkin_EXPORTED_TARGETS})

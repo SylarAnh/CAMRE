@@ -39,3 +39,6 @@ add_executable(icrekf
 target_link_libraries(icrekf
   ${catkin_LIBRARIES}
 )
+
+# Ensure carstatemsgs headers are generated before this package compiles.
+add_dependencies(icrekf ${catkin_EXPORTED_TARGETS})

@@ -78,8 +78,11 @@ target_link_libraries(d_opt_global_rrt_detector ${catkin_LIBRARIES})
 add_executable(d_opt_local_rrt_detector src/frontier_detector/local_rrt_detector.cpp src/frontier_detector/functions.cpp src/frontier_detector/mtrand.cpp)
 target_link_libraries(d_opt_local_rrt_detector ${catkin_LIBRARIES})
 
-add_executable(scan_filter src/filterScan.cpp)
-target_link_libraries(scan_filter ${catkin_LIBRARIES})
+# Target renamed to avoid a global target-name clash with cure_planner's
+# scan_filter; OUTPUT_NAME keeps the executable callable as scan_filter.
+add_executable(multi_slam_realm_scan_filter src/filterScan.cpp)
+set_target_properties(multi_slam_realm_scan_filter PROPERTIES OUTPUT_NAME scan_filter)
+target_link_libraries(multi_slam_realm_scan_filter ${catkin_LIBRARIES})
 
 
 

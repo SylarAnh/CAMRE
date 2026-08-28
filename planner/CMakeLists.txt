@@ -129,3 +129,11 @@ target_link_libraries(pub_flipped_convexhull ${catkin_LIBRARIES} ${OpenCV_LIBS})
 
 add_executable(scan_star_region_node src/scp/scan_star_region_node.cpp)
 target_link_libraries(scan_star_region_node ${catkin_LIBRARIES})
+# These libraries are declared above find_package(catkin ...), where the
+# EXPORTED_TARGETS variables are still empty, so their message-generation
+# dependencies are declared here instead.
+add_dependencies(frontier_assigner_lib ${${PROJECT_NAME}_EXPORTED_TARGETS} ${catkin_EXPORTED_TARGETS})
+add_dependencies(graph_mst_lib ${${PROJECT_NAME}_EXPORTED_TARGETS} ${catkin_EXPORTED_TARGETS})
+add_dependencies(scan_filter ${${PROJECT_NAME}_EXPORTED_TARGETS} ${catkin_EXPORTED_TARGETS})
+add_dependencies(pub_flipped_convexhull ${${PROJECT_NAME}_EXPORTED_TARGETS} ${catkin_EXPORTED_TARGETS})
+add_dependencies(scan_star_region_node ${${PROJECT_NAME}_EXPORTED_TARGETS} ${catkin_EXPORTED_TARGETS})

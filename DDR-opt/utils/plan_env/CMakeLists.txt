@@ -58,3 +58,6 @@ target_link_libraries(exam_node
 
 
 
+# Ensure carstatemsgs headers are generated before this package compiles.
+add_dependencies(plan_env ${catkin_EXPORTED_TARGETS})
+add_dependencies(exam_node ${catkin_EXPORTED_TARGETS})

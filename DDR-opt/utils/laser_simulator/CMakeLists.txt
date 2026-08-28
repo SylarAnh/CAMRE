@@ -50,3 +50,7 @@ target_link_libraries(
   ${catkin_LIBRARIES}
 )
 
+
+# Ensure carstatemsgs headers are generated before this package compiles.
+add_dependencies(laser_sim_node ${catkin_EXPORTED_TARGETS})
+add_dependencies(transmit_odom_node ${catkin_EXPORTED_TARGETS})

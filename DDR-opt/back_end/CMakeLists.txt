@@ -46,3 +46,5 @@ add_library( back_end
 #   ${OMPL_LIBRARIES}
 #   ${catkin_LIBRARIES}
 # )
+# back_end includes plan_env/sdf_map.h, which pulls in carstatemsgs headers.
+add_dependencies(back_end ${catkin_EXPORTED_TARGETS})

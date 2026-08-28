@@ -45,3 +45,6 @@ add_executable(global_planning src/global_planning.cpp)
 target_link_libraries(global_planning
   ${catkin_LIBRARIES}
 )
+
+# Ensure carstatemsgs headers are generated before this package compiles.
+add_dependencies(global_planning ${catkin_EXPORTED_TARGETS})

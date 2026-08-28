@@ -58,7 +58,20 @@ add_library(mpc_controller
 target_link_libraries(mpc
   OsqpEigen::OsqpEigen
   ${catkin_LIBRARIES}
-  libosqp.so  
-  libOsqpEigen.so 
-  # libqdldl.so 
+  libosqp.so
+  libOsqpEigen.so
+  # libqdldl.so
 )
+
+# Links the same OsqpEigen target as `mpc` so this library also inherits the
+# OSQP_EIGEN_OSQP_IS_V1 interface definition; without it OsqpEigen/Solver.tpp
+# falls back to the osqp 0.6.x private headers (auxil.h) that osqp 1.x
+# does not install.
+target_link_libraries(mpc_controller
+  OsqpEigen::OsqpEigen
+  ${catkin_LIBRARIES}
+)
+
+# Ensure carstatemsgs headers are generated before this package compiles.
+add_dependencies(mpc ${catkin_EXPORTED_TARGETS})
+add_dependencies(mpc_controller ${catkin_EXPORTED_TARGETS})

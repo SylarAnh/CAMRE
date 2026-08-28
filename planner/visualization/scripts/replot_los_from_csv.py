@@ -83,7 +83,7 @@ def main():
     parser.add_argument(
         "--csv",
         required=True,
-        help="Input csv file path, e.g. /home/weijian/.ros/los_record/los_min.csv"
+        help="Input csv file path, e.g. ~/.ros/los_record/los_min.csv"
     )
     parser.add_argument(
         "--out",

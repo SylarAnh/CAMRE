@@ -103,3 +103,6 @@ target_link_libraries(nmpc
   ${CERES_LIBRARIES}
   # libqdldl.so 
 )
+
+# Ensure carstatemsgs headers are generated before this package compiles.
+add_dependencies(nmpc ${catkin_EXPORTED_TARGETS})
