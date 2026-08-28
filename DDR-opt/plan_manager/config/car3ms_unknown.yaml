@@ -20,6 +20,14 @@ if_directly_constrain_v_omega:  True
 # Skidding is the binding limit -> 6.0 (with margin). Note: at current max_vel*max_omega = 0.7*1.571 ~= 1.1, this is not active yet.
 max_centripetal_acc:            50
 
-# Collision checkpoint
-# Single point
-checkpoint:   [0.0, 0.0]
+# Collision checkpoints, in the BODY frame (x forward, y left). Each is rotated by the
+# trajectory yaw (ego_R * cp2D in optimizer.cpp) before the ESDF lookup, so the constraint
+# becomes heading-aware: a rectangle swept nose-first and tail-first no longer look identical.
+#
+# MR1000 body 0.866 (length) x 0.649 (width) incl. wheels -> half-length 0.433, half-width 0.325.
+# Three points on the body axis (tail / center / nose) cover the long dimension; safeDis then
+# only has to cover the half-width instead of the whole circumscribed circle.
+#
+# Was [0.0, 0.0] (center only): ego_R * cp2D was identically zero, so the footprint rotation
+# was dead code and avoidance protected a single point with one inflated safeDis of 1.1.
+checkpoint:   [-0.433, 0.0,  0.0, 0.0,  0.433, 0.0]

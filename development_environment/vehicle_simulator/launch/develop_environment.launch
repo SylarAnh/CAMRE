@@ -1,0 +1,112 @@
+<launch>
+
+    <arg name="name_space" default="robot_1"/>
+    <arg name="bias_x" default="0.0"/>
+    <arg name="bias_y" default="0.0"/>
+    <arg name="bias_z" default="0.75"/>
+
+    <arg name="checkTerrainConn" default="false"/>
+
+    <arg name="sensorOffsetX" default="0"/>
+    <arg name="sensorOffsetY" default="0"/>
+    <arg name="vehicleLength" default="1.0"/>
+    <arg name="vehicleWidth" default="0.7"/>
+    <arg name="vehicleHeight" default="0.75"/>
+    <arg name="cameraOffsetZ" default="0"/>
+    <arg name="distance_threshold" default="1.0"/>
+    <arg name="enable_dynamic_obstacles" default="true"/>
+    <arg name="debugPlannerState" default="false"/>
+    <!-- Deprecated: dynamic obstacles now use vehicleLength/vehicleWidth for the footprint. -->
+    <arg name="dynamic_obstacle_radius" default="1.0"/>
+    <arg name="dynamic_obstacle_prediction_horizon" default="1.0"/>
+    <arg name="dynamic_obstacle_prediction_step" default="0.2"/>
+    <arg name="dynamic_obstacle_publish_rate" default="20.0"/>
+  
+    <arg name="terrainVoxelSize" default="0.05"/>
+    <arg name="groundHeightThre" default="0.1"/>
+    <arg name="adjustZ" default="true"/>
+    <arg name="terrainRadiusZ" default="1.0"/>
+    <arg name="minTerrainPointNumZ" default="5"/>
+    <arg name="smoothRateZ" default="0.5"/>
+    <arg name="adjustIncl" default="true"/>
+    <arg name="terrainRadiusIncl" default="2.0"/>
+    <arg name="minTerrainPointNumIncl" default="200"/>
+    <arg name="smoothRateIncl" default="0.5"/>
+    <arg name="InclFittingThre" default="0.2"/>
+    <arg name="maxIncl" default="30.0"/>
+
+
+    <!-- Launch the first robot (robot1) with its namespace -->
+    <group ns="$(arg name_space)">
+        <arg name="robot_namespace" default="$(arg name_space)"/>
+        <param name="robot_description" command="$(find xacro)/xacro --inorder '$(find vehicle_simulator)/urdf/mr1000_motor.urdf.xacro' robot_namespace:=$(arg robot_namespace)" />
+        <node pkg="gazebo_ros" type="spawn_model" name="spawn_robot" args="-urdf -param robot_description -model $(arg robot_namespace) -robot_namespace /$(arg robot_namespace) -x $(arg bias_x) -y $(arg bias_y) -z $(arg bias_z)" />
+
+        <!-- Lidar is part of the robot model so its scan and odometry share the same Gazebo model pose. -->
+        <!-- 向rviz发布机器人link和model state中的tf变换 -->
+        <!-- 关节状态由 ros_control 的 mr1000_joint_publisher 发布 -->
+        <rosparam command="load" file="$(find vehicle_simulator)/config/base_control.yaml" />
+        <node name="base_controller_spawner" pkg="controller_manager" type="spawner"
+              args="mr1000_joint_publisher mr1000_velocity_controller" />
+        <node name="robot_state_publisher" pkg="robot_state_publisher" type="robot_state_publisher" >
+            <param name="tf_prefix" type="string" value="$(arg robot_namespace)" />
+        </node>
+        <!-- 在 gazebo 中显示机器人模型 -->
+            <!-- <param name="robot_namespace" type="string" value="$(arg robot_namespace)"/> -->
+
+        <node pkg="vehicle_simulator" type="pub_registered_scan" name="pub_registered_scan" output="screen" required="true">
+            <param name="name_space" value="$(arg name_space)" />
+            <param name="distance_threshold" value="$(arg distance_threshold)" />
+            <param name="sensorOffsetX" value="$(arg sensorOffsetX)" />
+            <param name="sensorOffsetY" value="$(arg sensorOffsetY)" />
+            <param name="vehicleHeight" value="$(arg vehicleHeight)" />
+            <param name="cameraOffsetZ" value="$(arg cameraOffsetZ)" />
+            <param name="terrainVoxelSize" value="$(arg terrainVoxelSize)" />
+            <param name="groundHeightThre" value="$(arg groundHeightThre)" />
+            <param name="adjustZ" value="$(arg adjustZ)" />
+            <param name="terrainRadiusZ" value="$(arg terrainRadiusZ)" />
+            <param name="minTerrainPointNumZ" value="$(arg minTerrainPointNumZ)" />
+            <param name="smoothRateZ" value="$(arg smoothRateZ)" />
+            <param name="adjustIncl" value="$(arg adjustIncl)" />
+            <param name="terrainRadiusIncl" value="$(arg terrainRadiusIncl)" />
+            <param name="minTerrainPointNumIncl" value="$(arg minTerrainPointNumIncl)" />
+            <param name="smoothRateIncl" value="$(arg smoothRateIncl)" />
+            <param name="InclFittingThre" value="$(arg InclFittingThre)" />
+            <param name="maxIncl" value="$(arg maxIncl)" />
+        </node>
+
+        <node pkg="vehicle_simulator" type="dynamic_obstacle_publisher" name="dynamic_obstacle_publisher" output="screen" if="$(arg enable_dynamic_obstacles)">
+            <param name="name_space" value="$(arg name_space)" />
+            <param name="vehicleLength" value="$(arg vehicleLength)" />
+            <param name="vehicleWidth" value="$(arg vehicleWidth)" />
+            <param name="prediction_horizon" value="$(arg dynamic_obstacle_prediction_horizon)" />
+            <param name="prediction_step" value="$(arg dynamic_obstacle_prediction_step)" />
+            <param name="publish_rate" value="$(arg dynamic_obstacle_publish_rate)" />
+        </node>
+        
+        <include file="$(find local_planner)/launch/local_planner.launch" >
+            <arg name="name_space" value="$(arg name_space)"/>
+            <arg name="cameraOffsetZ" value="$(arg cameraOffsetZ)"/>
+            <arg name="goalX" value="$(arg bias_x)"/>
+            <arg name="goalY" value="$(arg bias_y)"/>
+            <arg name="vehicleLength" value="$(arg vehicleLength)"/>
+            <arg name="vehicleWidth" value="$(arg vehicleWidth)"/>
+            <arg name="debugPlannerState" value="$(arg debugPlannerState)"/>
+            <arg name="cmd_vel_topic" value="mr1000_velocity_controller/cmd_vel"/>
+        </include>
+    
+        <include file="$(find terrain_analysis)/launch/terrain_analysis.launch" />
+    
+        <include file="$(find terrain_analysis_ext)/launch/terrain_analysis_ext.launch" >
+            <arg name="checkTerrainConn" value="$(arg checkTerrainConn)"/>
+        </include>
+
+        <!-- <include file="$(find ps3joy)/launch/ps3.launch" /> -->
+
+        <!-- By default, we will not start this rviz  -->
+        <!-- <node pkg="rviz" type="rviz" name="rvizGA$(arg name_space)" args="-d $(find vehicle_simulator)/rviz/local_planner_$(arg name_space).rviz" respawn="false"/> -->
+    </group>
+
+
+</launch>
+  

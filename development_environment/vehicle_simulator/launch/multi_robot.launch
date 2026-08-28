@@ -1,0 +1,107 @@
+<launch>
+    <!-- Must set robot_number as global parameter!! -->
+    <arg name="robot_number" default="2"/>
+    <arg name="is_visible_aware_planning" default="false"/>
+    
+    <!-- Other maps: larger_garage, map4, map7, city, forest, clutter, clutter_larger, wide_grid, low_forest, simple_forest -->
+    <arg name="world_name" default="larger_garage"/>
+    <!-- <arg name="world_name" default="pittsburgh_mine"/> -->
+    <arg name="gazebo_gui" default="true"/>
+
+    <param name="env_name" value="$(arg world_name)"/>
+    <param name="robot_number" value="$(arg robot_number)"/>
+    <param name="is_visible_aware_planning" value="$(arg is_visible_aware_planning)"/>
+
+
+    <!-- 启动 gazebo -->
+    <include file="$(find gazebo_ros)/launch/empty_world.launch" >
+        <arg name="gui" value="$(arg gazebo_gui)" />
+        <arg name="use_sim_time" value="true"/>
+        <arg name="world_name" value="$(find vehicle_simulator)/world/$(arg world_name).world"/>
+    </include>
+
+
+    <!-- Robot 1 -->
+    <!-- Autonomous exploration development environment -->
+    <include file="$(find vehicle_simulator)/launch/develop_environment.launch" if="$(eval int(arg('robot_number')) >= 1)">
+        <arg name="name_space" value="robot_1"/>
+        <!-- Necessary to set initial goal point for local planner -->
+        <!-- robot will not subscribe this command, so it is not important -->
+        <arg name="bias_x" value="-1.0"/>
+        <arg name="bias_y" value="-3.0"/>
+        <arg name="bias_z" value="0.125"/>
+    </include>
+
+    <!-- far_planner -->
+    <include file="$(find far_planner)/launch/far_planner.launch" if="$(eval int(arg('robot_number')) >= 1)">
+        <arg name="name_space" value="robot_1"/>
+        <arg name="start_rviz" value="$(arg gazebo_gui)"/>
+    </include>
+
+
+    <!-- Robot 2 -->
+    <!-- Autonomous exploration development environment -->
+    <include file="$(find vehicle_simulator)/launch/develop_environment.launch" if="$(eval int(arg('robot_number')) >= 2)">
+        <arg name="name_space" value="robot_2"/>
+        <!-- Necessary to set initial goal point for local planner -->
+        <!-- robot will not subscribe this command, so it is not important -->
+        <arg name="bias_x" value="-1.0"/>
+        <arg name="bias_y" value="3.0"/>
+        <arg name="bias_z" value="0.125"/>
+    </include>
+
+    <!-- far_planner -->
+    <include file="$(find far_planner)/launch/far_planner.launch" if="$(eval int(arg('robot_number')) >= 2)">
+        <arg name="name_space" value="robot_2"/>
+        <arg name="output" value="log"/>
+        <arg name="start_rviz" value="$(arg gazebo_gui)"/>
+    </include>
+
+
+    <!-- Robot 3 -->
+    <!-- Autonomous exploration development environment -->
+    <include file="$(find vehicle_simulator)/launch/develop_environment.launch" if="$(eval int(arg('robot_number')) >= 3)">
+        <arg name="name_space" value="robot_3"/>
+        <!-- Necessary to set initial goal point for local planner -->
+        <!-- robot will not subscribe this command, so it is not important -->
+        <arg name="bias_x" value="3.0"/>
+        <arg name="bias_y" value="-3.0"/>
+        <arg name="bias_z" value="0.125"/>
+    </include>
+
+    <!-- far_planner -->
+    <include file="$(find far_planner)/launch/far_planner.launch" if="$(eval int(arg('robot_number')) >= 3)">
+        <arg name="name_space" value="robot_3"/>
+        <arg name="output" value="log"/>
+        <arg name="start_rviz" value="true"/>
+    </include>
+
+
+    <!-- Robot 4 -->
+    <!-- Autonomous exploration development environment -->
+    <include file="$(find vehicle_simulator)/launch/develop_environment.launch" if="$(eval int(arg('robot_number')) >= 4)">
+        <arg name="name_space" value="robot_4"/>
+        <!-- Necessary to set initial goal point for local planner -->
+        <!-- robot will not subscribe this command, so it is not important -->
+        <arg name="bias_x" value="3.0"/>
+        <arg name="bias_y" value="3.0"/>
+        <arg name="bias_z" value="0.125"/>
+    </include>
+
+    <!-- far_planner -->
+    <include file="$(find far_planner)/launch/far_planner.launch" if="$(eval int(arg('robot_number')) >= 4)">
+        <arg name="name_space" value="robot_4"/>
+        <arg name="output" value="log"/>
+        <arg name="start_rviz" value="true"/>
+    </include>
+
+    <!-- TF publisher to bridge map and odom -->
+    <node pkg="tf2_ros" type="static_transform_publisher" name="static_tf_pub_map_to_odom1"
+        args="0 0 0 0 0 0 robot_1/map robot_1/odom"/>
+    <node pkg="tf2_ros" type="static_transform_publisher" name="static_tf_pub_map_to_odom2"
+        args="0 0 0 0 0 0 robot_2/map robot_2/odom"/>
+    <node pkg="tf2_ros" type="static_transform_publisher" name="static_tf_pub_map_to_odom3"
+        args="0 0 0 0 0 0 robot_3/map robot_3/odom"/>
+    <node pkg="tf2_ros" type="static_transform_publisher" name="static_tf_pub_map_to_odom4"
+        args="0 0 0 0 0 0 robot_4/map robot_4/odom"/>
+</launch>

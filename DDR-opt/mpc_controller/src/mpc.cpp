@@ -583,20 +583,24 @@ void MpcController::solveMPCV(void)
     // set the initial data of the QP solver
     solver.data()->setNumberOfVariables(nx);
     solver.data()->setNumberOfConstraints(nc);
-    if (!solver.data()->setHessianMatrix(hessian)) return;
-    if (!solver.data()->setGradient(gradient)) return;
-    if (!solver.data()->setLinearConstraintsMatrix(linearMatrix)) return;
-    if (!solver.data()->setLowerBound(lowerBound)) return;
-    if (!solver.data()->setUpperBound(upperBound)) return;
+    // Every early return below leaves `output` holding the PREVIOUS solution, which the caller
+    // then publishes as if it were fresh. Silent staleness is indistinguishable from a healthy
+    // solve, so it has to be logged (throttled to keep a persistent failure from flooding at
+    // the 100 Hz command rate).
+    if (!solver.data()->setHessianMatrix(hessian)) { ROS_WARN_THROTTLE(1.0, "[MPC] setHessianMatrix failed, reusing last output"); return; }
+    if (!solver.data()->setGradient(gradient)) { ROS_WARN_THROTTLE(1.0, "[MPC] setGradient failed, reusing last output"); return; }
+    if (!solver.data()->setLinearConstraintsMatrix(linearMatrix)) { ROS_WARN_THROTTLE(1.0, "[MPC] setLinearConstraintsMatrix failed, reusing last output"); return; }
+    if (!solver.data()->setLowerBound(lowerBound)) { ROS_WARN_THROTTLE(1.0, "[MPC] setLowerBound failed, reusing last output"); return; }
+    if (!solver.data()->setUpperBound(upperBound)) { ROS_WARN_THROTTLE(1.0, "[MPC] setUpperBound failed, reusing last output"); return; }
 
     // instantiate the solver
-    if (!solver.initSolver()) return;
+    if (!solver.initSolver()) { ROS_WARN_THROTTLE(1.0, "[MPC] initSolver failed, reusing last output"); return; }
 
     // controller input and QPSolution vector
     Eigen::VectorXd QPSolution;
 
     // solve the QP problem
-    if (!solver.solve()) return;
+    if (!solver.solve()) { ROS_WARN_THROTTLE(1.0, "[MPC] QP solve failed, reusing last output"); return; }
 
     // get the controller input
     QPSolution = solver.getSolution();
@@ -617,14 +621,21 @@ void MpcController::solveMPCV(void)
 
 void MpcController::smooth_yaw(void)
 {
+    // Unwrap the reference yaw into a continuous sequence. The threshold must be PI, not
+    // PI/2: the only ambiguity to remove is the 2*PI branch cut, and the smallest equivalent
+    // angle is by definition within PI. With PI/2 a genuine reference sitting between PI/2
+    // and PI away from the current heading -- exactly what a reverse leg produces, since its
+    // yaw is the path tangent + PI -- was misread as a wrap error and shifted by 2*PI, which
+    // hands the MPC a target ~3*PI/2 away and makes it fight the reference (matrix_q[3]=1.0
+    // weights yaw tracking) at the moment the direction flips.
     double dyaw = xref(3, 0) - now_state.theta;
 
-    while (dyaw >= M_PI / 2)
+    while (dyaw > M_PI)
     {
         xref(3, 0) -= M_PI * 2;
         dyaw = xref(3, 0) - now_state.theta;
     }
-    while (dyaw <= -M_PI / 2)
+    while (dyaw < -M_PI)
     {
         xref(3, 0) += M_PI * 2;
         dyaw = xref(3, 0) - now_state.theta;
@@ -633,12 +644,12 @@ void MpcController::smooth_yaw(void)
     for (int i = 0; i < T - 1; i++)
     {
         dyaw = xref(3, i + 1) - xref(3, i);
-        while (dyaw >= M_PI / 2)
+        while (dyaw > M_PI)
         {
             xref(3, i + 1) -= M_PI * 2;
             dyaw = xref(3, i + 1) - xref(3, i);
         }
-        while (dyaw <= -M_PI / 2)
+        while (dyaw < -M_PI)
         {
             xref(3, i + 1) += M_PI * 2;
             dyaw = xref(3, i + 1) - xref(3, i);

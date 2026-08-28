@@ -1,0 +1,26 @@
+development_environment 话题清单（采集于本会话早些时候，2026/06/19）
+系统：FAR Planner，双机器人 robot_1/robot_2，3D Velodyne 激光雷达
+说明：robot_1 与 robot_2 镜像，以 /<ns>/ 表示命名空间前缀
+
+# 仿真器/传感器产生的话题（dev_env 提供的"输入"）
+/<ns>/velodyne_points        sensor_msgs/PointCloud2   3D激光点云
+/<ns>/lidar/odometry_gt      nav_msgs/Odometry         里程计真值 (frame: map, child: base_link)
+/<ns>/state_estimation       nav_msgs/Odometry         状态估计位姿
+/<ns>/registered_scan        sensor_msgs/PointCloud2   配准点云 (frame: <ns>/odom)
+/<ns>/filtered_scan          sensor_msgs/LaserScan     过滤后的2D扫描
+/<ns>/joint_states           sensor_msgs/JointState
+/<ns>/front_camera/image_raw      sensor_msgs/Image
+/<ns>/front_camera/camera_info    sensor_msgs/CameraInfo
+/<ns>/mr1000_velocity_controller/cmd_vel   geometry_msgs/Twist   速度指令(被仿真器接收)
+/<ns>/lidar/odometry_gt      nav_msgs/Odometry     轮式里程计
+/clock                       rosgraph_msgs/Clock
+/tf, /tf_static              tf/tfMessage, tf2_msgs/TFMessage
+/gazebo/*                    gazebo_msgs/*
+
+# FAR 导航栈内部话题（算法产生，非仿真器）
+/<ns>/terrain_map, /<ns>/terrain_map_ext   sensor_msgs/PointCloud2
+/<ns>/path, /<ns>/free_paths, /<ns>/way_point, /<ns>/goal_point
+/<ns>/robot_vgraph, /<ns>/decoded_vgraph   visibility_graph_msg/Graph
+/<ns>/navigation_boundary, /<ns>/new_direction, /<ns>/speed, /<ns>/stop
+/<ns>/viz_*, /<ns>/FAR_*_debug, /<ns>/priority_edges*   (RViz可视化)
+/<ns>/runtime, /<ns>/planning_time, /<ns>/far_reach_goal_status 等状态

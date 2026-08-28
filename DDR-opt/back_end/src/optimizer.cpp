@@ -170,9 +170,15 @@ bool MSPlanner::minco_plan(const FlatTrajData &flat_traj){
     bool final_collision = false;
     int replan_num_for_coll = 0;
 
+    // If the robot already starts closer to an obstacle than safeDis_, the constraint is
+    // violated at t=0 and the solve would be infeasible, so the target is relaxed toward the
+    // available clearance. But it must not relax below what check_final_collision() enforces:
+    // asking the optimizer for less clearance than the checker demands guarantees the retry
+    // loop burns every attempt and then reports failure. Floor it at finalMinSafeDis.
     double start_safe_dis = map_->getDistanceReal(flat_traj.start_state_XYTheta.head(2))*0.85;
     safeDis = std::min(start_safe_dis, safeDis_);
-    
+    safeDis = std::max(safeDis, finalMinSafeDis);
+
     for(; replan_num_for_coll < safeReplanMaxTime; replan_num_for_coll++){
 
         if(get_state(flat_traj))
@@ -188,8 +194,13 @@ bool MSPlanner::minco_plan(const FlatTrajData &flat_traj){
         Minco.getTrajectory(optimizer_traj_);
         final_collision = check_final_collision(optimizer_traj_, iniStateXYTheta);
         if(final_collision){
+            // Lower time_weight -> slower trajectory -> more room to steer around the obstacle.
             penaltyWt.time_weight *= 0.75;
-            // safeDis *= 1.2;
+            // Also ask for more clearance than last attempt, capped so a corridor stays
+            // feasible. Without this the retries only ever slowed the trajectory down and
+            // re-solved against the identical clearance target, so a collision that was caused
+            // by too little margin (rather than too little time) could never be fixed.
+            safeDis = std::min(safeDis * 1.2, safeDis_ * 1.5);
         }
         else{
             break;

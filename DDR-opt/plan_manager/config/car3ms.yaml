@@ -18,6 +18,9 @@ if_directly_constrain_v_omega:  false
 # The current parameter is given randomly to verify its effectiveness
 max_centripetal_acc:            50
 
-# Collision checkpoint
-# Single point
-checkpoint:   [0.0, 0.0]
+# Collision checkpoints, in the BODY frame (x forward, y left). Each is rotated by the
+# trajectory yaw (ego_R * cp2D in optimizer.cpp) before the ESDF lookup, so the constraint
+# becomes heading-aware instead of treating the robot as a point.
+# MR1000 half-length 0.433; tail / center / nose cover the long dimension.
+# Was [0.0, 0.0] (center only), which made the ego_R rotation dead code.
+checkpoint:   [-0.433, 0.0,  0.0, 0.0,  0.433, 0.0]
