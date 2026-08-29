@@ -375,7 +375,7 @@ bool MSPlanner::optimizer(){
     // ifprint = false;
     ROS_INFO("-------------------------------------------------------------------optimize---------------------------------------------------------------");
     iter_num_ = 0;
-    
+
     ros::Time current = ros::Time::now();
 
     while(ros::ok()){
@@ -389,7 +389,7 @@ bool MSPlanner::optimizer(){
         if (result == lbfgs::LBFGS_CONVERGENCE || result == lbfgs::LBFGS_CANCELED ||
             result == lbfgs::LBFGS_STOP||result == lbfgs::LBFGSERR_MAXIMUMITERATION){
             ROS_INFO("optimizer finish! result:%d   finalcost:%f   iter_num_:%d ",result,cost,iter_num_);
-        } 
+        }
         else if (result == lbfgs::LBFGSERR_MAXIMUMLINESEARCH){
             ROS_WARN("Lbfgs: The line-search routine reaches the maximum number of evaluations.");
             return false;
@@ -715,7 +715,7 @@ void MSPlanner::attachPenaltyFunctional(double &cost){
     unoccupied_averageT = pieceTime.mean();
     
     double cost_corrb=0, cost_v=0, cost_a=0, cost_omega = 0, cost_domega=0, cost_endp=0, cost_moment=0, cost_meanT=0, cost_centripetal_acc=0;
-    
+
     double violaAcc, violaAlp, violaPos, violaIr, violaSCP,violaMom, violaCenAcc;
     double violaAccPena, violaAlpPena, violaPosPena, violaIrPena, violaSCPPena, violaSCPPenaDAppro, violaMomPena, violaCenAccPena;
     double violaAccPenaD, violaAlpPenaD, violaPosPenaD, violaIrPenaD, violaSCPPenaD, violaMomPenaD, violaCenAccPenaD;
@@ -860,6 +860,14 @@ void MSPlanner::attachPenaltyFunctional(double &cost){
                     cost_domega += omgstep * penaltyWt.domega_weight * violaAlpPena;
                 }
 
+                // [FIX-9] 把 scale_down 同时施加到角速度上限。
+                // 原实现只缩 max_vel_,max_omega_ 与 min_vel_ 保持原值,于是 scale=0.25 时
+                // 线速度上限被砍到 0.175 m/s 而角速度仍是 1.5708 rad/s。v/omega 允许比从
+                // 0.446 掉到 0.111,"转"相对"走"变得极其廉价,最优解自然退化成原地打转
+                // ——这正是 robot_1 走一点就停下转一圈的直接原因。
+                // 同乘一个系数即等比收缩速度-角速度菱形约束,形状不变,方向偏好不变。
+                const double scaled_max_omega = config_.max_omega_ * scale_down_param_;
+                const double scaled_min_vel   = config_.min_vel_   * scale_down_param_;
                 if(config_.if_directly_constrain_v_omega_){
                     violaVel = dsigma.y() * dsigma.y() - config_.max_vel_ * scale_down_param_ * config_.max_vel_ * scale_down_param_;
                     if(violaVel > 0){
@@ -870,7 +878,7 @@ void MSPlanner::attachPenaltyFunctional(double &cost){
                         cost += omgstep * penaltyWt.moment_weight * violaVelPena;
                         cost_moment += omgstep * penaltyWt.moment_weight * violaVelPena;
                     }
-                    violaOmega = dsigma.x() * dsigma.x() - config_.max_omega_ * config_.max_omega_;
+                    violaOmega = dsigma.x() * dsigma.x() - scaled_max_omega * scaled_max_omega;
                     if(violaOmega > 0){
                         positiveSmoothedL1(violaOmega, violaOmegaPena, violaOmegaPenaD);
                         gradViolaPt = 2.0 * Alpha * dsigma.x() * ddsigma.x();
@@ -882,24 +890,24 @@ void MSPlanner::attachPenaltyFunctional(double &cost){
                 }
                 else{
                     for(int omg_sym = -1; omg_sym <= 1; omg_sym += 2){
-                        violaMom = omg_sym * config_.max_vel_ * scale_down_param_ * dsigma.x() + config_.max_omega_ * dsigma.y() - config_.max_vel_ * scale_down_param_ * config_.max_omega_;
+                        violaMom = omg_sym * config_.max_vel_ * scale_down_param_ * dsigma.x() + scaled_max_omega * dsigma.y() - config_.max_vel_ * scale_down_param_ * scaled_max_omega;
                         if(violaMom > 0){
                             positiveSmoothedL1(violaMom, violaMomPena, violaMomPenaD);
-                            gradViolaMt = Alpha * (omg_sym * config_.max_vel_ * scale_down_param_ * ddsigma.x() + config_.max_omega_ * ddsigma.y());
+                            gradViolaMt = Alpha * (omg_sym * config_.max_vel_ * scale_down_param_ * ddsigma.x() + scaled_max_omega * ddsigma.y());
                             gradBeta(1,0) += omgstep * penaltyWt.moment_weight * violaMomPenaD * omg_sym * config_.max_vel_ * scale_down_param_;
-                            gradBeta(1,1) += omgstep * penaltyWt.moment_weight * violaMomPenaD * config_.max_omega_;
+                            gradBeta(1,1) += omgstep * penaltyWt.moment_weight * violaMomPenaD * scaled_max_omega;
                             partialGradByTimes(i) += omg * penaltyWt.moment_weight * (violaMomPenaD * gradViolaMt * step + violaMomPena / sparseResolution_);
                             cost += omgstep * penaltyWt.moment_weight * violaMomPena;
                             cost_moment += omgstep * penaltyWt.moment_weight * violaMomPena;
                         }
                     }
                     for(int omg_sym = -1; omg_sym <= 1; omg_sym += 2){
-                        violaMom = omg_sym * -config_.min_vel_ * dsigma.x() - config_.max_omega_ * dsigma.y() + config_.min_vel_ * config_.max_omega_;
+                        violaMom = omg_sym * -scaled_min_vel * dsigma.x() - scaled_max_omega * dsigma.y() + scaled_min_vel * scaled_max_omega;
                         if(violaMom > 0){
                             positiveSmoothedL1(violaMom, violaMomPena, violaMomPenaD);
-                            gradViolaMt = Alpha * (omg_sym * -config_.min_vel_ * ddsigma.x() - config_.max_omega_ * ddsigma.y());
-                            gradBeta(1,0) += omgstep * penaltyWt.moment_weight * violaMomPenaD * omg_sym * -config_.min_vel_;
-                            gradBeta(1,1) -= omgstep * penaltyWt.moment_weight * violaMomPenaD * config_.max_omega_;
+                            gradViolaMt = Alpha * (omg_sym * -scaled_min_vel * ddsigma.x() - scaled_max_omega * ddsigma.y());
+                            gradBeta(1,0) += omgstep * penaltyWt.moment_weight * violaMomPenaD * omg_sym * -scaled_min_vel;
+                            gradBeta(1,1) -= omgstep * penaltyWt.moment_weight * violaMomPenaD * scaled_max_omega;
                             partialGradByTimes(i) += omg * penaltyWt.moment_weight * (violaMomPenaD * gradViolaMt * step + violaMomPena / sparseResolution_);
                             cost += omgstep * penaltyWt.moment_weight * violaMomPena;
                             cost_moment += omgstep * penaltyWt.moment_weight * violaMomPena;
@@ -928,7 +936,6 @@ void MSPlanner::attachPenaltyFunctional(double &cost){
                         if (costSCPset_[r_index] > 0.0) {
                             positiveSmoothedL1(costSCPset_[r_index], violaSCPPena, violaSCPPenaD);
                             cost += omgstep * penaltyWt.collision_weight * std::pow(violaSCPPena, 3);
-                            // 按你的要求：不修改这里梯度与 cost 不一致的写法
                             gradCostSCP = omgstep * penaltyWt.collision_weight * violaSCPPenaD * gradSCPset_[r_index];
 
                             VecCoeffChainX.head(i*(SamNumEachPart+1) + j + 1).array() += gradCostSCP.x();
@@ -1095,7 +1102,7 @@ void MSPlanner::attachPenaltyFunctional(double &cost){
         ROS_INFO("cost moment: %f", cost_moment);
         ROS_INFO("cost meanT: %f", cost_meanT);
         ROS_INFO("cost centripetal_acc: %f", cost_centripetal_acc);
-    } 
+    }
  
     // Push the coefficients to the gradient, note that this part must be after the final state constraints and collision constraints
     for(int i=0; i<TrajNum; i++){

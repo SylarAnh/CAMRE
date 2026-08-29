@@ -109,6 +109,7 @@ private:
     double scale_down_param_ = 1.0;
     std::vector<double> costSCPset_;
     std::vector<Eigen::Vector2d> gradSCPset_;
+
     double mean_time_lowBound_;
     double mean_time_uppBound_;
     double smoothEps;// for smoothL1

@@ -1117,7 +1117,8 @@ class PlanManager
     Eigen::Vector3d goal_state_;
 
     ros::Time Traj_start_time_;
-    double Traj_total_time_;
+    // 显式初始化:(F0) 的 GOINGTOGOAL 出口会读它,不能依赖"进不到那里"这种非局部前提。
+    double Traj_total_time_{0.0};
 
     ros::Time loop_start_time_;
 
@@ -1166,6 +1167,22 @@ class PlanManager
     int los_stop_rounds_{10};           // default stop rounds (can param)
     double los_bias_{3.5};              // 你现在用的 +2.5 偏置
 
+    // GREEN 距任一邻居的欧氏距离超过此值 -> too_far_from_neighbors -> scale_down=0.25。
+    // 原为硬编码 2.5。注意这是纯欧氏距离,和星凸可见性度量 min_los 是两个独立的量:
+    // 机器人可以深在星凸区内(min_los 很大、可见性健康)却仍被这个阈值砍速,这正是
+    // "离 LOS 边界很远却原地旋转"的来源。配 safeIrDis=1.5 只剩 1 m 宽的自由带。
+    double too_far_dis_{2.5};
+    // too_far 命中时的降速系数(原硬编码 0.25)。因为 optimizer 只缩放 max_vel_ 而不缩放
+    // max_omega_,这个系数越小,最优解越偏向"少走多转",即原地旋转。
+    double too_far_scale_{0.25};
+    // 目标方向"正在靠近邻居"的判定余量(cos 值)。>0 留一点余量,避免几乎垂直于
+    // 连线方向(closing≈0)时在砍速/不砍速之间来回颠簸。0.1 约对应 84 度以内。
+    double too_far_closing_eps_{0.1};
+    // 为 true 时:超距但目标方向正在缩小该距离 -> 免除砍速。
+    // 现在的判据只看距离标量,机器人朝邻居靠近时也照砍,会形成
+    // "砍速 -> 靠近更慢 -> 继续超阈值 -> 继续砍速" 的自我维持,把自己拖在阈值外。
+    bool too_far_dir_aware_{ true };
+
   private:
     int parseRobotIndex(const std::string& ns) {
       std::size_t pos = ns.rfind("robot_");
@@ -1201,6 +1218,10 @@ class PlanManager
       // LoS stop params (optional)
       nh_.param("los_stop_rounds", los_stop_rounds_, 10);
       nh_.param("los_bias", los_bias_, 3.5);
+      nh_.param("too_far_dis", too_far_dis_, 2.5);
+      nh_.param("too_far_scale", too_far_scale_, 0.25);
+      nh_.param("too_far_dir_aware", too_far_dir_aware_, true);
+      nh_.param("too_far_closing_eps", too_far_closing_eps_, 0.1);
 
       other_robots_pose_by_id_.assign(num_robots_ + 1, Eigen::Vector2d::Zero());
       has_other_pose_by_id_.assign(num_robots_ + 1, false);
@@ -1700,6 +1721,12 @@ class PlanManager
       double min_los = std::numeric_limits<double>::infinity();
       bool los_computed = false;
       bool too_far_from_neighbors = false;
+      // DIAG-5: 与 too_far_from_neighbors 同作用域,供后面 scale_down 处打印实际距离。
+      double too_far_dis_hit = 0.0;
+      int    too_far_nb = -1;
+      // 超阈值但目标方向正在缩小该距离 -> 不该砍速(见下面 approaching 的推导)。
+      bool too_far_approaching_ = false;
+      double too_far_closing_ = 0.0;   // 目标方向在"指向邻居"方向上的投影,>0 表示在靠近
       if (neighbors_ready) {
         // assign(), not resize(): Eigen::Vector3d is not zero-initialized by resize(), and the
         // early break below leaves the tail elements untouched. They are still fed to the
@@ -1713,9 +1740,34 @@ class PlanManager
             connected_robots_convexhull_[i],
             false);
           scp_valid = i + 1;
-          if (hypot(current_state_XYTheta_local.x() - connected_robots_poses_[i][0], current_state_XYTheta_local.y() - connected_robots_poses_[i][1]) > 2.5)
+          const double nb_dis = hypot(
+              current_state_XYTheta_local.x() - connected_robots_poses_[i][0],
+              current_state_XYTheta_local.y() - connected_robots_poses_[i][1]);
+          if (nb_dis > too_far_dis_)
           {
             too_far_from_neighbors = true;
+            too_far_dis_hit = nb_dis;
+            too_far_nb = (i < static_cast<int>(neighbors_local.size())) ? neighbors_local[i] : i;
+
+            // 方向判据:目标点方向是否在缩小"我到该邻居"的距离。
+            // to_nb  = 从自身指向邻居的单位向量
+            // to_goal= 从自身指向目标点的单位向量
+            // closing = to_goal . to_nb,即目标方向在"指向邻居"方向上的投影:
+            //   >0  朝邻居这一侧走,距离会缩小 -> 不该砍速
+            //   <=0 背离邻居,距离会继续扩大 -> 该砍速
+            // 用目标方向而不是机器人朝向:原地旋转时朝向本身在抖,拿它当反馈会自激;
+            // 目标方向才代表规划意图。
+            const Eigen::Vector2d to_nb(
+                connected_robots_poses_[i][0] - current_state_XYTheta_local.x(),
+                connected_robots_poses_[i][1] - current_state_XYTheta_local.y());
+            const Eigen::Vector2d to_goal(
+                goal_state_local.x() - current_state_XYTheta_local.x(),
+                goal_state_local.y() - current_state_XYTheta_local.y());
+            // 目标就在脚下时方向无意义,保守当作"没在靠近"。
+            if (to_nb.norm() > 1e-6 && to_goal.norm() > 1e-3) {
+              too_far_closing_ = to_goal.normalized().dot(to_nb.normalized());
+              too_far_approaching_ = (too_far_closing_ > too_far_closing_eps_);
+            }
             break;
           }
         }
@@ -1727,6 +1779,34 @@ class PlanManager
           if (temp_los < min_los) min_los = temp_los;
         }
         los_computed = (scp_valid > 0);
+
+        // [DIAG-8] 星凸约束(论文式 11)到底有没有进优化器。
+        // scp_info[i][0] = J = 1 - d_max 是可见性裕度的相反数,>0 才代表"接近/越过边界",
+        // 优化器里也正是 costSCPset_[i] > 0.0 才把该项计入代价。
+        // 所以 J<=0 的帧,邻居位置和凸包对轨迹的影响严格为零 —— 传了,但没起作用。
+        // 另外 star_convex_handle.cpp 的梯度活跃判据写的是 (J_raw > 1.0),和代价的
+        // J_raw > 0 门限不一致:0 < J <= 1 这一段代价非零而梯度恒为零,即"有惩罚但无方向"。
+        // 先量出这一段是否真的出现过,再决定要不要动那个判据。
+        {
+          int scp_cost_active = 0, scp_grad_active = 0, scp_deadband = 0;
+          double scp_jmax = -std::numeric_limits<double>::infinity();
+          for (int i = 0; i < scp_valid; ++i) {
+            const double J = scp_info[i][0];
+            if (J > scp_jmax) scp_jmax = J;
+            const bool cost_on = (J > 0.0);
+            const bool grad_on = (J > 1.0);
+            if (cost_on) ++scp_cost_active;
+            if (grad_on) ++scp_grad_active;
+            if (cost_on && !grad_on) ++scp_deadband;
+          }
+          // [FIX-9] scale 同时作用于 v 和 omega 后,v/omega 允许比应恒为 max_vel/max_omega,
+          // 不再随 scale 变化。ratio 偏离基线即说明还有未缩放的角速度口径。
+          ROS_INFO("[DIAG-8][SCP] n=%d J_max=%.3f cost_active=%d grad_active=%d deadband=%d min_los=%.3f target_type=%d",
+                   scp_valid, scp_jmax, scp_cost_active, scp_grad_active, scp_deadband,
+                   min_los, (int)target_type_local);
+          if (scp_deadband > 0)
+            ROS_WARN("[DIAG-8][SCP-DEADBAND] %d neighbor(s) have cost but ZERO gradient (0<J<=1)", scp_deadband);
+        }
 
         const bool los_violate = ((min_los + los_bias_) <= los_margin_);
 
@@ -1770,7 +1850,43 @@ class PlanManager
           (int)los_computed, min_los, los_bias_, min_los + los_bias_, los_margin_);
       }
 
+      // -------------------- (F0) GOINGTOGOAL 出口 --------------------
+      // GOINGTOGOAL 曾是吸收态:1811 那里设置它之后紧跟 return,而 (F) 的准入条件只接受
+      // IDLE/PLANNING/REPLAN,末尾 (G) 的 FINISH CHECK 又在 (F) 的 if 块内部 —— 于是一旦
+      // 进入,除了新目标触发 goal_callback 砸回 IDLE,没有任何路径能出来。跟随者(ORANGE)
+      // 目标只有十几厘米,每轮都立刻 near_goal 命中进此态,轨迹刚起步就不再重规划,
+      // 表现为"移动非常缓慢"。这里补上出口:旧轨迹跑完就回 IDLE,允许重新规划。
+      if (state_machine_local == StateMachine::GOINGTOGOAL) {
+        const double traj_elapsed = (ros::Time::now() - Traj_start_time_).toSec();
+        if (traj_elapsed >= Traj_total_time_) {
+          std::lock_guard<std::mutex> lock(mtx_);
+          state_machine_ = StateMachine::IDLE;
+          have_goal_ = false;
+          ROS_WARN("[FIX-5][GOINGTOGOAL] %s EXIT -> IDLE (traj done: %.3f >= %.3f) "
+                   "target_type=%d", robot_ns_.c_str(), traj_elapsed, Traj_total_time_,
+                   (int)target_type_local);
+        } else {
+          ROS_WARN_THROTTLE(1.0, "[FIX-5][GOINGTOGOAL] %s waiting traj to finish "
+                            "(%.3f / %.3f) target_type=%d", robot_ns_.c_str(), traj_elapsed,
+                            Traj_total_time_, (int)target_type_local);
+        }
+        return;
+      }
+
       // -------------------- (F) PLANNING / REPLANNING (same structure) --------------------
+      // DIAG-4: 状态机每 tick 的落点。GOINGTOGOAL 不在下面的准入条件里,而且 1799 那里
+      // 是带 return 的,所以 (G) FINISH CHECK 永远执行不到 —— 一旦进入 GOINGTOGOAL,
+      // 除了新目标触发 goal_callback 把状态砸回 IDLE,没有任何路径能出来。
+      // 若这条以 GOINGTOGOAL 持续刷屏,就证明卡死点在这里,而不在优化器或 MPC。
+      ROS_WARN_THROTTLE(1.0, "[DIAG-4][SM] %s state=%d (0=INIT 1=IDLE 2=PLANNING 3=REPLAN "
+                        "4=GOINGTOGOAL 5=EMERGENCY_STOP) target_type=%d have_goal=%d "
+                        "will_plan=%d",
+                        robot_ns_.c_str(), (int)state_machine_local, (int)target_type_local,
+                        (int)have_goal_local,
+                        (int)(state_machine_local == StateMachine::IDLE ||
+                              ((state_machine_local == StateMachine::PLANNING ||
+                                state_machine_local == StateMachine::REPLAN) &&
+                               (ros::Time::now() - loop_start_time_).toSec() > replan_time_)));
       if(state_machine_local == StateMachine::IDLE ||
         ((state_machine_local == StateMachine::PLANNING || state_machine_local == StateMachine::REPLAN) &&
           (ros::Time::now() - loop_start_time_).toSec() > replan_time_)) {
@@ -1792,11 +1908,20 @@ class PlanManager
         }
         else if(state_machine_local == StateMachine::PLANNING || state_machine_local == StateMachine::REPLAN){
 
-          if(((current_state_XYTheta_local - goal_state_local).head(2).squaredNorm()
-              + fmod(fabs((plan_start_state_XYTheta - goal_state_local)[2]), 2.0 * M_PI) * 0.02 < 1.0) ||
-            msplanner_->final_traj_.getTotalDuration() < max_replan_time_){
+          const double goal_dist2 = (current_state_XYTheta_local - goal_state_local).head(2).squaredNorm();
+          const double yaw_term = fmod(fabs((plan_start_state_XYTheta - goal_state_local)[2]), 2.0 * M_PI) * 0.02;
+          const double traj_left = msplanner_->final_traj_.getTotalDuration();
+          if((goal_dist2 + yaw_term < 1.0) || traj_left < max_replan_time_){
             std::lock_guard<std::mutex> lock(mtx_);
             state_machine_ = StateMachine::GOINGTOGOAL;
+            // DIAG-4: 进入 GOINGTOGOAL 的瞬间快照。哪一个条件触发的很关键 ——
+            // near_goal 说明真的快到了;traj_short 说明只是剩余轨迹短于一个重规划周期,
+            // 此时机器人可能离目标还很远却从此不再重规划。
+            ROS_ERROR("[DIAG-4][GOINGTOGOAL] %s ENTER: near_goal=%d (dist=%.3f yaw_term=%.3f sum=%.3f<1.0) "
+                      "traj_short=%d (traj_left=%.3f < max_replan=%.3f) target_type=%d",
+                      robot_ns_.c_str(), (int)(goal_dist2 + yaw_term < 1.0), sqrt(goal_dist2), yaw_term,
+                      goal_dist2 + yaw_term, (int)(traj_left < max_replan_time_), traj_left,
+                      max_replan_time_, (int)target_type_local);
             return;
           }
 
@@ -1833,8 +1958,23 @@ class PlanManager
         // 只有当 target_type_local==true 才进行缩放；否则(ORANGE)保持 1.0
         if (target_type_local) {
           if (too_far_from_neighbors) {
-            ROS_ERROR("TOO FAR FROM NEIGHBORS!!! EMERGENCY STOP!");
-            scale_down_param = 0.25;
+            // 这条日志原文是 "EMERGENCY STOP!",但这里既不发 emergency_stop、也不切状态机、
+            // 也不 return —— 实际后果只是把速度砍到 too_far_scale_。措辞会误导排查方向,改准确。
+            const bool exempt = too_far_dir_aware_ && too_far_approaching_;
+            if (exempt) {
+              // 目标方向正在缩小与邻居的距离:砍速只会延长超距时间,不改善连通性。
+              // 交给下面的 los_computed 分支按可见性正常缩放。
+              scale_down_param = 1.0 - std::exp(-alpha_ * min_los);
+              scale_down_param = std::max(sd_threshold_, scale_down_param);
+            } else {
+              scale_down_param = too_far_scale_;
+            }
+            ROS_ERROR("[DIAG-5][TOO-FAR] %s dis=%.3f > thresh=%.3f (nb=%d) closing=%+.3f "
+                      "approaching=%d exempt=%d -> scale=%.3f (NOT an emergency stop, only a "
+                      "speed cap) min_los=%.3f",
+                      robot_ns_.c_str(), too_far_dis_hit, too_far_dis_, too_far_nb,
+                      too_far_closing_, (int)too_far_approaching_, (int)exempt,
+                      scale_down_param, min_los);
           }
           else if (los_computed) {
             // 你原来的门限：min_los + bias <= 6.0 才开始缩放，否则 1.0

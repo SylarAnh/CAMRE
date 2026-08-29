@@ -22,6 +22,10 @@ namespace JPS
             double max_jps_dis_;
             double distance_weight_;
             double yaw_weight_;
+            // [FIX-8] 诊断:终点朝向是否被折回同侧,以及起步/终点各自要求的转角。
+            bool   dbg_end_yaw_fixed_ = false;
+            double dbg_start_dyaw_ = 0.0;
+            double dbg_end_dyaw_ = 0.0;
             double trajCutLength_;
             double max_vel_;
             double max_acc_;

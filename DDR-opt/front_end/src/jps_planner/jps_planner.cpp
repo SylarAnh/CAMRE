@@ -263,6 +263,9 @@ void JPSPlanner::decideDrivingDirection(const bool if_forward){
 
 void JPSPlanner::getSampleTraj(){
     Unoccupied_sample_trajs_.clear();
+    dbg_end_yaw_fixed_ = false;
+    dbg_start_dyaw_ = 0.0;
+    dbg_end_dyaw_ = 0.0;
     double cur_theta;
 
     // Reverse driving: the body x-axis points opposite to the direction of travel, so
@@ -280,6 +283,7 @@ void JPSPlanner::getSampleTraj(){
     normalizeAngle(start_state_.z(), cur_theta);
     state5d << start_state_.x(), start_state_.y(), cur_theta , cur_theta - start_state_.z(), 0;
     Unoccupied_sample_trajs_.push_back(state5d);
+    dbg_start_dyaw_ = fabs(cur_theta - start_state_.z());
 
     int path_size = Unoccupied_path_.size();
     Eigen::VectorXd pt;
@@ -298,9 +302,26 @@ void JPSPlanner::getSampleTraj(){
     state5d << pt.x(), pt.y(), Unoccupied_sample_trajs_.back()[2], 0, arc_sign * sqrt(pow(pt.x() - Unoccupied_sample_trajs_.back()[0], 2) + pow(pt.y() - Unoccupied_sample_trajs_.back()[1], 2));
     Unoccupied_sample_trajs_.push_back(state5d);
 
+    // 终点朝向。end_state_.z() 是目标位姿里带的 yaw,它由上游发布者按"该机器人自己的
+    // 朝向"保号得来(见 subcluster_exploration.cpp publishMoveBaseGoal),而这里的
+    // if_reverse_ 是本规划器独立按"车头 vs 第一段引导方向"重新判的。两处判断互不知情:
+    // 上游按前进给了 yaw,本地却判成后退(或反之)时,+yaw_offset 会把终点朝向再翻 180°,
+    // 于是引导路径凭空多出一个 π 的转角。
+    //
+    // 差速底盘前进后退等效,终点朝向差 π 的两个姿态在动力学上是同一个姿态,所以这里
+    // 取"与最后一段行驶朝向同侧"的那个等价表示:先按 yaw_offset 折算,再和路径最后
+    // 的朝向比,若差超过 90° 就翻 π 折回来。这样只消除凭空多出的半圈,不改变目标位置,
+    // 也不改变前进/后退的选择。
+    const double prev_theta = Unoccupied_sample_trajs_.back()[2];
     cur_theta = end_state_.z() + yaw_offset;
-    normalizeAngle(Unoccupied_sample_trajs_.back()[2], cur_theta);
-    state5d << pt.x(), pt.y(), cur_theta, cur_theta - Unoccupied_sample_trajs_.back()[2], 0;
+    normalizeAngle(prev_theta, cur_theta);
+    if (allow_reverse_ && cos(cur_theta - prev_theta) < 0.0) {
+        cur_theta += M_PI;
+        normalizeAngle(prev_theta, cur_theta);
+    }
+    dbg_end_yaw_fixed_ = fabs(cur_theta - (end_state_.z() + yaw_offset)) > 1e-6;
+    dbg_end_dyaw_ = fabs(cur_theta - prev_theta);
+    state5d << pt.x(), pt.y(), cur_theta, cur_theta - prev_theta, 0;
     Unoccupied_sample_trajs_.push_back(state5d);
 }
 
@@ -309,11 +330,16 @@ void JPSPlanner::getTrajsWithTime(){
 
 
     std::vector<double> Unoccupied_thetas;
-    std::vector<double> Unoccupied_pathlengths; 
-    std::vector<double> Unoccupied_Weightpathlengths; 
+    std::vector<double> Unoccupied_pathlengths;
+    std::vector<double> Unoccupied_Weightpathlengths;
 
-    double Unoccupied_AllWeightingPathLength_ = 0; 
+    double Unoccupied_AllWeightingPathLength_ = 0;
     double Unoccupied_AllPathLength = 0;
+
+    // 诊断累加器:与下面的截断循环同步累计,保证和 wlen 覆盖同一段路径。
+    // 只进日志,不参与时间标定,也不参与 JPS 搜索。
+    double dbg_dyaw_start = 0.0, dbg_dyaw_mid = 0.0, dbg_dyaw_end = 0.0;
+    const int dbg_last_idx = (int)Unoccupied_sample_trajs_.size() - 1;
 
     bool if_cut = false;
     Eigen::Vector3d cut_state = Unoccupied_sample_trajs_.back().head(3);
@@ -351,6 +377,7 @@ void JPSPlanner::getTrajsWithTime(){
             Unoccupied_pathlengths.push_back(Unoccupied_AllPathLength);
             Unoccupied_AllWeightingPathLength_ += yaw_weight_ * fabs(state5d[3]) + distance_weight_ * fabs(state5d[4]);
             Unoccupied_Weightpathlengths.push_back(Unoccupied_AllWeightingPathLength_);
+            dbg_dyaw_mid += fabs(state5d[3]);   // 截断点必然在中途
 
             PathNodeNum = cut_Unoccupied_sample_trajs_.size();
             break;
@@ -362,11 +389,41 @@ void JPSPlanner::getTrajsWithTime(){
         Unoccupied_pathlengths.push_back(Unoccupied_AllPathLength);
         Unoccupied_AllWeightingPathLength_ += yaw_weight_ * fabs(pathnode[3]) + distance_weight_ * fabs(pathnode[4]);
         Unoccupied_Weightpathlengths.push_back(Unoccupied_AllWeightingPathLength_);
+        if (pathnodeindex <= 1)              dbg_dyaw_start += fabs(pathnode[3]);
+        else if (pathnodeindex >= dbg_last_idx) dbg_dyaw_end += fabs(pathnode[3]);
+        else                                 dbg_dyaw_mid   += fabs(pathnode[3]);
     }
 
     // The trapezoidal profile parameterizes *weighted progress*, which is unsigned, so
     // feed it the magnitude of the current speed. Identical to before when driving forward.
     double totalTrajTime_ = evaluateDuration(Unoccupied_AllWeightingPathLength_, fabs(current_state_VAJ_.x()),0.0,max_vel_*scale_down_param_,max_acc_);
+
+    // [DIAG-7] 定位"位移很小却分了很长时间"的来源。加权路长 = yaw_weight*Σ|Δyaw| +
+    // distance_weight*Σ|ds|,再按梯形速度曲线折成时长。所以要么是 Σ|ds| 大,要么是
+    // Σ|Δyaw| 大。把 Σ|Δyaw| 拆成三段,就能看出转角是起步对准、中途折线还是终点对准贡献的:
+    //   start 大 -> 车头和第一段引导方向不一致(前进/后退选择或目标朝向问题)
+    //   mid   大 -> JPS 折线太碎
+    //   end   大 -> 终点被要求转到一个和最后一段行驶方向无关的朝向
+    {
+      const double dbg_dyaw_tot = dbg_dyaw_start + dbg_dyaw_mid + dbg_dyaw_end;
+      const double yaw_part = yaw_weight_ * dbg_dyaw_tot;
+      const double dis_part = distance_weight_ * Unoccupied_AllTravelledLength;
+      const double avg_vel  = (totalTrajTime_ > 1e-6) ? (Unoccupied_AllTravelledLength / totalTrajTime_) : 0.0;
+      ROS_INFO("[DIAG-7][TRAJ-TIME] geo=%.3f dyaw_tot=%.3f (start=%.3f mid=%.3f end=%.3f) "
+               "yaw_part=%.3f dis_part=%.3f wlen=%.3f T=%.3f avg_vel=%.3f cap=%.3f scale=%.3f rev=%d",
+               Unoccupied_AllTravelledLength, dbg_dyaw_tot,
+               dbg_dyaw_start, dbg_dyaw_mid, dbg_dyaw_end,
+               yaw_part, dis_part, Unoccupied_AllWeightingPathLength_,
+               totalTrajTime_, avg_vel, max_vel_ * scale_down_param_, scale_down_param_,
+               (int)if_reverse_);
+      // [FIX-8] 主判据:end_fix=1 表示这一轮确实拦下了一个凭空多出的 π。
+      // 生效的样子 —— end_fix=1 的帧上 end 应该很小(不再是 ~3.14),avg_vel 明显上升。
+      if (dbg_end_yaw_fixed_)
+        ROS_WARN("[FIX-8][END-YAW] flip removed: start_dyaw=%.3f end_dyaw=%.3f rev=%d "
+                 "goal_yaw=%.3f -> dyaw_tot=%.3f T=%.3f avg_vel=%.3f",
+                 dbg_start_dyaw_, dbg_end_dyaw_, (int)if_reverse_,
+                 end_state_.z(), dbg_dyaw_tot, totalTrajTime_, avg_vel);
+    }
     std::vector<Eigen::Vector3d> Unoccupied_traj_pts; // Store the sampled coordinates yaw, s, t
     std::vector<Eigen::Vector3d> Unoccupied_positions; // Store the sampled coordinates x, y, yaw
 

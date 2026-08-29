@@ -42,10 +42,13 @@ mean_time_lowBound:         0.50
 mean_time_uppBound:         2.00
 
 # Penalty weights
-penaltyWeights:             
+penaltyWeights:
   time_weight:              1000
   acc_weight:               300
   domega_weight:            300
+  # 诊断切分点:collision_weight 同时缩放 SCP 连通性项、机器人间避碰项和 ESDF 走廊项。
+  # 多机器人打结时可把这里临时降到 100 做二分定位 —— 但这只是诊断,
+  # 不是修复:降权会一并削弱连通性约束和避障。基线保持 10000。
   collision_weight:         10000
   moment_weight:            1000
   mean_time_weight:         1000

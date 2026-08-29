@@ -194,8 +194,13 @@ void MpcController::TrajCallback(const carstatemsgs::Polynome::ConstPtr& msg){
 }
 
 void MpcController::CmdCallback(const ros::TimerEvent& event){
-    if (!has_odom || !receive_traj_ || !has_target_type_)
+    if (!has_odom || !receive_traj_ || !has_target_type_) {
+        // 诊断(纯日志):原地不动时必须能分清是 MPC 没跑还是 MPC 跑了但输出不对。
+        // 这个门禁静默 return,是"机器人不动"最容易被忽略的一种原因。
+        ROS_WARN_THROTTLE(1.0, "[DIAG][MPC-GATE] idle: odom=%d traj=%d target_type=%d",
+                          (int)has_odom, (int)receive_traj_, (int)has_target_type_);
         return;
+    }
     
     if (new_traj_.if_get_traj_ && ros::Time::now().toSec() > new_traj_start_time_){
         traj_ = new_traj_;
@@ -312,13 +317,15 @@ void MpcController::getLinearModel(const MPCState& s)
 
 void MpcController::stateTrans(MPCState& s, double a, double yaw_dot)
 {
-    if (yaw_dot >= max_omega)
+    // [FIX-9] 参考量的角速度饱和同乘 scale_down,和上面的 QP 边界口径一致。
+    const double sd_max_omega = max_omega * scale_down_param_;
+    if (yaw_dot >= sd_max_omega)
     {
-        yaw_dot = max_omega;
+        yaw_dot = sd_max_omega;
     }
-    else if (yaw_dot <= -max_omega)
+    else if (yaw_dot <= -sd_max_omega)
     {
-        yaw_dot = -max_omega;
+        yaw_dot = -sd_max_omega;
     }
     if (s.v >= (max_speed * scale_down_param_))
     {
@@ -541,10 +548,12 @@ void MpcController::solveMPCV(void)
     linearMatrix.resize(nc, nx);
     for (int i=0; i<mx; i+=2)
     {
+        // [FIX-9] 角速度上限同样乘 scale_down,与后端菱形约束保持一致。
+        // 否则后端按缩放后的 omega 规划,MPC 却仍允许满角速度跟踪,约束不一致。
         lowerBound[i] = (-max_speed * scale_down_param_);
-        lowerBound[i+1] = -max_omega;
+        lowerBound[i+1] = -max_omega * scale_down_param_;
         upperBound[i] = (max_speed * scale_down_param_);
-        upperBound[i+1] = max_omega;
+        upperBound[i+1] = max_omega * scale_down_param_;
         linearMatrix.insert(i, dimx+i) = 1;
         linearMatrix.insert(i+1, dimx+i+1) = 1;
     }
@@ -705,8 +714,19 @@ void MpcController::getCmd(void)
 }
 
 void MpcController::emergencyStop(const std_msgs::Bool::ConstPtr &msg){
+    // FIX-2a: 原实现完全不看 msg->data,于是"解除急停"的 false 消息也会把
+    // receive_traj_ 清掉、把 start_time 置 -1 —— 等价于又急停一次,轨迹被丢弃,
+    // 机器人只能等下一次 replan,表现就是原地不动。
+    if (!msg->data) {
+        ROS_WARN("[FIX-2a][ESTOP] release msg (data=false) received -> IGNORED "
+                 "(old code would have cleared receive_traj_ here)");
+        return;
+    }
+    ROS_WARN("[FIX-2][ESTOP] ENGAGE (data=true) -> zero cmd + zero cmd_vel published, "
+             "receive_traj_ cleared");
+
     carstatemsgs::CarState cmd;
-    
+
     cmd.Header.frame_id = "map";
     cmd.Header.stamp = ros::Time::now();
     cmd.v = 0.0;
@@ -717,11 +737,14 @@ void MpcController::emergencyStop(const std_msgs::Bool::ConstPtr &msg){
     cmd.js = 0.0;
     cmd.jyaw = 0.0;
     cmd_pub_.publish(cmd);
-    
+
     geometry_msgs::Twist cmd_vel;
     cmd_vel.linear.x = 0.0;
     cmd_vel.angular.z = 0.0;
-    
+    // FIX-2b: 原实现构造了 cmd_vel 却从不 publish,底盘会保持上一条速度指令继续跑。
+    // 真正的停车口是 cmd_vel_pub_(见 CmdCallback 里的 at_goal 分支同样两个都发)。
+    cmd_vel_pub_.publish(cmd_vel);
+
     receive_traj_ = false;
     current_output << 0.0, 0.0;
     start_time = -1;
