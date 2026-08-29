@@ -1,4 +1,6 @@
 development_environment.7z
+# 仿真场景 mesh/点云资源体积过大（约 800 MB），不入库，随 .7z 归档分发
+development_environment/vehicle_simulator/mesh/
 logs/explorer_1.log
 logs/explorer_2.log
 logs/explorer_3.log
