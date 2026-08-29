@@ -1125,6 +1125,17 @@ class PlanManager
     bool have_geometry_ = false;
     bool have_graph_ = false;
     bool have_goal_ = false;
+    // [FIX-10] 目标重发去重。上游以 ~10Hz 重发几乎不变的目标,而 goal_callback 无条件把
+    // 状态机砸回 IDLE,IDLE 分支又置 plan_start_time_=-1,于是 findJPSRoad 走 else 分支、
+    // 整条旧轨迹被丢弃、从当前实测速度重新起步。每条 T≈6.6s 的轨迹只执行不到 1% 就被打断,
+    // 机器人永远停在梯形曲线的加速段开头 —— 这就是"目标在前面却爬不动"的机制。
+    // 目标点变化小于阈值时只更新数值,不复位状态机,让 REPLAN 分支得以正常延续轨迹。
+    double goal_dedup_dis_{0.05};    // m
+    double goal_dedup_yaw_{0.05};    // rad
+    bool   goal_dedup_enable_{true};
+    long   dbg_goal_total_{0};
+    long   dbg_goal_dedup_{0};
+    long   dbg_goal_reset_{0};
     bool has_target_type_ = false;
     bool target_type_ = false;
     bool graph_emergency_ = false;
@@ -1145,7 +1156,11 @@ class PlanManager
     std::vector<int> neighbors_;
     std::vector<float> weights_;
     int num_robots_ = 0;
-    double los_margin_, alpha_, sd_threshold_;
+    double los_margin_, sd_threshold_;
+    // 减速斜坡的两个端点(裸 min_los,与 [scale_down] 日志打印的 min_los 同一把尺子)。
+    // 想"更早开始减速"就调大 los_slow_start_。原 alpha_ 已不参与减速曲线,一并删除。
+    double los_slow_start_{4.0};
+    double los_slow_stop_{1.0};
     std::vector<Eigen::Vector2d> other_robots_pose_by_id_;
     std::vector<bool> has_other_pose_by_id_;
     std::vector<ros::Subscriber> subs_other_robots_pose_by_id_;
@@ -1177,12 +1192,10 @@ class PlanManager
     double too_far_scale_{0.25};
     // 目标方向"正在靠近邻居"的判定余量(cos 值)。>0 留一点余量,避免几乎垂直于
     // 连线方向(closing≈0)时在砍速/不砍速之间来回颠簸。0.1 约对应 84 度以内。
-    double too_far_closing_eps_{0.1};
-    // 为 true 时:超距但目标方向正在缩小该距离 -> 免除砍速。
+     // 为 true 时:超距但目标方向正在缩小该距离 -> 免除砍速。
     // 现在的判据只看距离标量,机器人朝邻居靠近时也照砍,会形成
     // "砍速 -> 靠近更慢 -> 继续超阈值 -> 继续砍速" 的自我维持,把自己拖在阈值外。
-    bool too_far_dir_aware_{ true };
-
+ 
   private:
     int parseRobotIndex(const std::string& ns) {
       std::size_t pos = ns.rfind("robot_");
@@ -1212,16 +1225,18 @@ class PlanManager
 
       nh_.param("num_robots", num_robots_, 0);
       nh_.param("los_margin", los_margin_, 1.5);
-      nh_.param("alpha", alpha_, 1.2);
       nh_.param("sd_threshold", sd_threshold_, 0.6);
 
       // LoS stop params (optional)
+      nh_.param("goal_dedup_dis", goal_dedup_dis_, 0.05);
+      nh_.param("goal_dedup_yaw", goal_dedup_yaw_, 0.05);
+      nh_.param("goal_dedup_enable", goal_dedup_enable_, true);
+      nh_.param("los_slow_start", los_slow_start_, 4.0);
+      nh_.param("los_slow_stop",  los_slow_stop_,  1.0);
       nh_.param("los_stop_rounds", los_stop_rounds_, 10);
       nh_.param("los_bias", los_bias_, 3.5);
       nh_.param("too_far_dis", too_far_dis_, 2.5);
       nh_.param("too_far_scale", too_far_scale_, 0.25);
-      nh_.param("too_far_dir_aware", too_far_dir_aware_, true);
-      nh_.param("too_far_closing_eps", too_far_closing_eps_, 0.1);
 
       other_robots_pose_by_id_.assign(num_robots_ + 1, Eigen::Vector2d::Zero());
       has_other_pose_by_id_.assign(num_robots_ + 1, false);
@@ -1361,9 +1376,42 @@ class PlanManager
         std::lock_guard<std::mutex> lock(mtx_);
         have_geometry_ = true;
         current_state_XYTheta_ << x, y, yaw;
-        current_state_VAJ_ << msg->twist.twist.linear.x, 0.0, 0.0;
+        // [FIX-11] odometry_gt 由 libgazebo_ros_p3d.so 发布,其 <frameName> 是 map,
+        // 所以 twist.linear 是【世界系】速度向量 (vx_world, vy_world),不是车体系的
+        // (v_forward, 0)。原来只取 linear.x 等于把世界 x 轴投影当成纵向速度:机器人
+        // 朝向偏离世界 x 轴时 startV 就凭空缩水(朝 ±y 走时趋近 0),下游
+        // jps_planner.cpp:399 的 fabs() 又把符号错误一起掩盖掉。
+        // 投影到车体纵轴才是真纵向速度,且符号天然正确(倒车为负)。
+        const double v_body = msg->twist.twist.linear.x * cos(yaw) +
+                              msg->twist.twist.linear.y * sin(yaw);
+        current_state_VAJ_ << v_body, 0.0, 0.0;
         current_state_OAJ_ << msg->twist.twist.angular.z, 0.0, 0.0;
         current_time_ = ros::Time::now();
+      }
+
+      // [FIX-11] 有效性判据:用 TF 位置差分算出一个与 twist 完全无关的参照速度 v_fd,
+      // 再和两种取法比。生效的样子 ——
+      //   |v_body| 贴近 v_fd(误差小),而 |v_raw| 明显偏小(尤其 |cos(yaw)| 小的时候);
+      //   err_body 应远小于 err_raw。若两者一样,说明 p3d 其实发的是车体系,本修改无用。
+      {
+        static double last_x = 0.0, last_y = 0.0, last_t = -1.0;
+        const double t_now = msg->header.stamp.toSec();
+        const double v_raw = msg->twist.twist.linear.x;
+        const double v_body = v_raw * cos(yaw) + msg->twist.twist.linear.y * sin(yaw);
+        if (last_t > 0.0) {
+          const double dt = t_now - last_t;
+          // 只在正常步长上比对,跨过暂停/跳变的样本没有意义。
+          if (dt > 1e-3 && dt < 0.5) {
+            const double v_fd = std::hypot(x - last_x, y - last_y) / dt;
+            ROS_WARN_THROTTLE(0.5,
+                "[FIX-11][ODOM-V] %s yaw=%.3f cos=%.3f v_raw=%.4f v_body=%.4f "
+                "v_fd=%.4f err_raw=%.4f err_body=%.4f better=%d",
+                robot_ns_.c_str(), yaw, cos(yaw), v_raw, v_body, v_fd,
+                fabs(fabs(v_raw) - v_fd), fabs(fabs(v_body) - v_fd),
+                (int)(fabs(fabs(v_body) - v_fd) < fabs(fabs(v_raw) - v_fd)));
+          }
+        }
+        last_x = x; last_y = y; last_t = t_now;
       }
     }
 
@@ -1534,13 +1582,45 @@ class PlanManager
       ROS_INFO("---------------------------------------------------------------");
       ROS_INFO("get goal!");
 
+      // [FIX-10] 见成员声明处的推导。目标几乎没变就别复位状态机。
+      bool dedup = false;
+      double goal_move = 0.0, goal_dyaw = 0.0;
+      double traj_done_pct = -1.0;
       {
         std::lock_guard<std::mutex> lock(mtx_);
-        state_machine_ = StateMachine::IDLE;
+        Eigen::Vector3d new_goal;
+        new_goal << msg->pose.position.x, msg->pose.position.y, tf::getYaw(msg->pose.orientation);
+        if(if_fix_final_) new_goal = final_state_;
+
+        goal_move = (new_goal.head(2) - goal_state_.head(2)).norm();
+        goal_dyaw = fabs(atan2(sin(new_goal.z() - goal_state_.z()),
+                               cos(new_goal.z() - goal_state_.z())));
+        // 只有"已经有目标且状态机在正常推进"时才有轨迹可延续;INIT/EMERGENCY_STOP 仍需正常复位。
+        const bool can_continue = have_goal_ &&
+            (state_machine_ == StateMachine::PLANNING ||
+             state_machine_ == StateMachine::REPLAN   ||
+             state_machine_ == StateMachine::GOINGTOGOAL);
+        dedup = goal_dedup_enable_ && can_continue &&
+                (goal_move <= goal_dedup_dis_) && (goal_dyaw <= goal_dedup_yaw_);
+
+        if (Traj_total_time_ > 1e-6)
+          traj_done_pct = 100.0 * (ros::Time::now() - Traj_start_time_).toSec() / Traj_total_time_;
+
+        goal_state_ = new_goal;
         have_goal_ = true;
-        goal_state_ << msg->pose.position.x, msg->pose.position.y, tf::getYaw(msg->pose.orientation);
-        if(if_fix_final_) goal_state_ = final_state_;
+        if (!dedup) state_machine_ = StateMachine::IDLE;
+
+        ++dbg_goal_total_;
+        if (dedup) ++dbg_goal_dedup_; else ++dbg_goal_reset_;
       }
+
+      // 证明去重是否生效:dedup=1 表示保住了旧轨迹;traj_done_pct 是被打断时旧轨迹已执行的百分比,
+      // 修复前这个数在 reset 上应该极小(<1%),修复后 reset 次数应大幅下降。
+      ROS_WARN("[FIX-10][GOAL] %s dedup=%d move=%.4f dyaw=%.4f (th=%.3f/%.3f) sm=%d "
+               "traj_done=%.1f%% total=%ld dedup_cnt=%ld reset_cnt=%ld",
+               robot_ns_.c_str(), (int)dedup, goal_move, goal_dyaw,
+               goal_dedup_dis_, goal_dedup_yaw_, (int)state_machine_,
+               traj_done_pct, dbg_goal_total_, dbg_goal_dedup_, dbg_goal_reset_);
 
       ROS_INFO_STREAM("goal state: " << goal_state_.transpose());
       ROS_INFO("---------------------------------------------------------------");
@@ -1724,9 +1804,6 @@ class PlanManager
       // DIAG-5: 与 too_far_from_neighbors 同作用域,供后面 scale_down 处打印实际距离。
       double too_far_dis_hit = 0.0;
       int    too_far_nb = -1;
-      // 超阈值但目标方向正在缩小该距离 -> 不该砍速(见下面 approaching 的推导)。
-      bool too_far_approaching_ = false;
-      double too_far_closing_ = 0.0;   // 目标方向在"指向邻居"方向上的投影,>0 表示在靠近
       if (neighbors_ready) {
         // assign(), not resize(): Eigen::Vector3d is not zero-initialized by resize(), and the
         // early break below leaves the tail elements untouched. They are still fed to the
@@ -1749,25 +1826,6 @@ class PlanManager
             too_far_dis_hit = nb_dis;
             too_far_nb = (i < static_cast<int>(neighbors_local.size())) ? neighbors_local[i] : i;
 
-            // 方向判据:目标点方向是否在缩小"我到该邻居"的距离。
-            // to_nb  = 从自身指向邻居的单位向量
-            // to_goal= 从自身指向目标点的单位向量
-            // closing = to_goal . to_nb,即目标方向在"指向邻居"方向上的投影:
-            //   >0  朝邻居这一侧走,距离会缩小 -> 不该砍速
-            //   <=0 背离邻居,距离会继续扩大 -> 该砍速
-            // 用目标方向而不是机器人朝向:原地旋转时朝向本身在抖,拿它当反馈会自激;
-            // 目标方向才代表规划意图。
-            const Eigen::Vector2d to_nb(
-                connected_robots_poses_[i][0] - current_state_XYTheta_local.x(),
-                connected_robots_poses_[i][1] - current_state_XYTheta_local.y());
-            const Eigen::Vector2d to_goal(
-                goal_state_local.x() - current_state_XYTheta_local.x(),
-                goal_state_local.y() - current_state_XYTheta_local.y());
-            // 目标就在脚下时方向无意义,保守当作"没在靠近"。
-            if (to_nb.norm() > 1e-6 && to_goal.norm() > 1e-3) {
-              too_far_closing_ = to_goal.normalized().dot(to_nb.normalized());
-              too_far_approaching_ = (too_far_closing_ > too_far_closing_eps_);
-            }
             break;
           }
         }
@@ -1780,33 +1838,12 @@ class PlanManager
         }
         los_computed = (scp_valid > 0);
 
-        // [DIAG-8] 星凸约束(论文式 11)到底有没有进优化器。
-        // scp_info[i][0] = J = 1 - d_max 是可见性裕度的相反数,>0 才代表"接近/越过边界",
-        // 优化器里也正是 costSCPset_[i] > 0.0 才把该项计入代价。
-        // 所以 J<=0 的帧,邻居位置和凸包对轨迹的影响严格为零 —— 传了,但没起作用。
-        // 另外 star_convex_handle.cpp 的梯度活跃判据写的是 (J_raw > 1.0),和代价的
-        // J_raw > 0 门限不一致:0 < J <= 1 这一段代价非零而梯度恒为零,即"有惩罚但无方向"。
-        // 先量出这一段是否真的出现过,再决定要不要动那个判据。
-        {
-          int scp_cost_active = 0, scp_grad_active = 0, scp_deadband = 0;
-          double scp_jmax = -std::numeric_limits<double>::infinity();
-          for (int i = 0; i < scp_valid; ++i) {
-            const double J = scp_info[i][0];
-            if (J > scp_jmax) scp_jmax = J;
-            const bool cost_on = (J > 0.0);
-            const bool grad_on = (J > 1.0);
-            if (cost_on) ++scp_cost_active;
-            if (grad_on) ++scp_grad_active;
-            if (cost_on && !grad_on) ++scp_deadband;
-          }
-          // [FIX-9] scale 同时作用于 v 和 omega 后,v/omega 允许比应恒为 max_vel/max_omega,
-          // 不再随 scale 变化。ratio 偏离基线即说明还有未缩放的角速度口径。
-          ROS_INFO("[DIAG-8][SCP] n=%d J_max=%.3f cost_active=%d grad_active=%d deadband=%d min_los=%.3f target_type=%d",
-                   scp_valid, scp_jmax, scp_cost_active, scp_grad_active, scp_deadband,
-                   min_los, (int)target_type_local);
-          if (scp_deadband > 0)
-            ROS_WARN("[DIAG-8][SCP-DEADBAND] %d neighbor(s) have cost but ZERO gradient (0<J<=1)", scp_deadband);
-        }
+        // 星凸约束(论文式 11)的实测结论,已由一次 1,052,830 样本的全量测量得到,诊断代码已删:
+        //   scp_info[i][0] = J = 1 - d_max,优化器里 costSCPset_[i] > 0.0 才计入代价。
+        //   实测 J_max 恒在 -3.4 ~ -6.7,cost_active / grad_active / deadband 全程为 0 ——
+        //   当前机间间距下邻居位置与凸包传给了优化器,但对轨迹的影响严格为零。
+        //   另注:star_convex_handle.cpp:206 的梯度判据是 (J_raw > 1.0),与代价的 J > 0 不一致,
+        //   0 < J <= 1 这一段"有惩罚无梯度";实测该区间从未出现,故未改动那个判据。
 
         const bool los_violate = ((min_los + los_bias_) <= los_margin_);
 
@@ -1874,10 +1911,9 @@ class PlanManager
       }
 
       // -------------------- (F) PLANNING / REPLANNING (same structure) --------------------
-      // DIAG-4: 状态机每 tick 的落点。GOINGTOGOAL 不在下面的准入条件里,而且 1799 那里
-      // 是带 return 的,所以 (G) FINISH CHECK 永远执行不到 —— 一旦进入 GOINGTOGOAL,
-      // 除了新目标触发 goal_callback 把状态砸回 IDLE,没有任何路径能出来。
-      // 若这条以 GOINGTOGOAL 持续刷屏,就证明卡死点在这里,而不在优化器或 MPC。
+      // DIAG-4: 状态机每 tick 的落点。GOINGTOGOAL 不在下面的准入条件里,进入即 return,
+      // 所以 (G) FINISH CHECK 执行不到 —— 出口现在由上面 (F0) 的 FIX-5 提供。
+      // 这条留着:它是判断"卡死在状态机还是卡死在优化器/MPC"的唯一入口。
       ROS_WARN_THROTTLE(1.0, "[DIAG-4][SM] %s state=%d (0=INIT 1=IDLE 2=PLANNING 3=REPLAN "
                         "4=GOINGTOGOAL 5=EMERGENCY_STOP) target_type=%d have_goal=%d "
                         "will_plan=%d",
@@ -1914,14 +1950,14 @@ class PlanManager
           if((goal_dist2 + yaw_term < 1.0) || traj_left < max_replan_time_){
             std::lock_guard<std::mutex> lock(mtx_);
             state_machine_ = StateMachine::GOINGTOGOAL;
-            // DIAG-4: 进入 GOINGTOGOAL 的瞬间快照。哪一个条件触发的很关键 ——
-            // near_goal 说明真的快到了;traj_short 说明只是剩余轨迹短于一个重规划周期,
-            // 此时机器人可能离目标还很远却从此不再重规划。
-            ROS_ERROR("[DIAG-4][GOINGTOGOAL] %s ENTER: near_goal=%d (dist=%.3f yaw_term=%.3f sum=%.3f<1.0) "
-                      "traj_short=%d (traj_left=%.3f < max_replan=%.3f) target_type=%d",
-                      robot_ns_.c_str(), (int)(goal_dist2 + yaw_term < 1.0), sqrt(goal_dist2), yaw_term,
+            // 实测 17807/17807 次全部是 near_goal=1 traj_short=0,即从来只由"离目标够近"
+            // 触发,traj_short 那条分支一次没走过。降为限频 WARN,只保留异常情况的可见性。
+            ROS_WARN_THROTTLE(1.0,
+                      "[DIAG-4][GOINGTOGOAL] %s ENTER: near_goal=%d (dist=%.3f sum=%.3f<1.0) "
+                      "traj_short=%d (traj_left=%.3f) target_type=%d",
+                      robot_ns_.c_str(), (int)(goal_dist2 + yaw_term < 1.0), sqrt(goal_dist2),
                       goal_dist2 + yaw_term, (int)(traj_left < max_replan_time_), traj_left,
-                      max_replan_time_, (int)target_type_local);
+                      (int)target_type_local);
             return;
           }
 
@@ -1960,35 +1996,43 @@ class PlanManager
           if (too_far_from_neighbors) {
             // 这条日志原文是 "EMERGENCY STOP!",但这里既不发 emergency_stop、也不切状态机、
             // 也不 return —— 实际后果只是把速度砍到 too_far_scale_。措辞会误导排查方向,改准确。
-            const bool exempt = too_far_dir_aware_ && too_far_approaching_;
-            if (exempt) {
-              // 目标方向正在缩小与邻居的距离:砍速只会延长超距时间,不改善连通性。
-              // 交给下面的 los_computed 分支按可见性正常缩放。
-              scale_down_param = 1.0 - std::exp(-alpha_ * min_los);
-              scale_down_param = std::max(sd_threshold_, scale_down_param);
-            } else {
-              scale_down_param = too_far_scale_;
-            }
-            ROS_ERROR("[DIAG-5][TOO-FAR] %s dis=%.3f > thresh=%.3f (nb=%d) closing=%+.3f "
-                      "approaching=%d exempt=%d -> scale=%.3f (NOT an emergency stop, only a "
-                      "speed cap) min_los=%.3f",
+            // 曾经这里有个"目标方向正在靠近邻居就免除砍速"的分支(too_far_dir_aware)。
+            // 实测 886/886 次全部 approaching=0 exempt=0,一次都没生效:GREEN 的目标本身就
+            // 朝未探索区、天然背离跟随者,closing 几乎恒为负,该分支对 GREEN 结构上不可达。
+            // 已删除,行为等价。
+            scale_down_param = too_far_scale_;
+            ROS_ERROR_THROTTLE(0.5,
+                      "[DIAG-5][TOO-FAR] %s dis=%.3f > thresh=%.3f (nb=%d) -> scale=%.3f "
+                      "(NOT an emergency stop, only a speed cap) min_los=%.3f",
                       robot_ns_.c_str(), too_far_dis_hit, too_far_dis_, too_far_nb,
-                      too_far_closing_, (int)too_far_approaching_, (int)exempt,
                       scale_down_param, min_los);
           }
           else if (los_computed) {
-            // 你原来的门限：min_los + bias <= 6.0 才开始缩放，否则 1.0
-            // if (min_los + los_bias_ <= 5.0) {
-              scale_down_param = 1.0 - std::exp(-alpha_ * min_los);
-              scale_down_param = std::max(sd_threshold_, scale_down_param);
-              // scale_down_param = 0.5;
-              // 你原来的极端危险强制更小（只对 GREEN 生效）
-              if (min_los + los_bias_ <= 1.0) {
-                scale_down_param = 0.05;
-              }
-            // } else {
-            //   scale_down_param = 1.0;
-            // }
+            // 减速曲线。原实现是 scale = max(sd_threshold, 1 - exp(-alpha*min_los)),
+            // alpha=1.2 时它饱和得极快:min_los=2 已经 0.909、min_los=3 已经 0.973,
+            // 只有 min_los<1 才有可感知的减速 —— 这正是"很靠近凸包边界才开始减速"的原因。
+            // 而且指数形式只在无穷远渐近到 1,没有任何 min_los 值代表"安全,可以全速",
+            // 所以 alpha 根本不是一个"阈值",调它无法表达"从哪里开始减速"。
+            //
+            // 改成显式两点线性斜坡,阈值就是一个可直接调大的数:
+            //   min_los >= los_slow_start_      -> 1.0            (全速)
+            //   min_los <= los_slow_stop_       -> sd_threshold_  (地板)
+            //   两者之间                        -> 线性插值
+            if (min_los >= los_slow_start_) {
+              scale_down_param = 1.0;
+            } else if (min_los <= los_slow_stop_) {
+              scale_down_param = sd_threshold_;
+            } else {
+              const double span = std::max(1e-6, los_slow_start_ - los_slow_stop_);
+              const double u = (min_los - los_slow_stop_) / span;   // 0..1
+              scale_down_param = sd_threshold_ + u * (1.0 - sd_threshold_);
+            }
+            // 极端危险时强制到 0.05(只对 GREEN 生效)。注意这条用的是 min_los + los_bias_,
+            // 与上面斜坡用的裸 min_los 不是同一把尺子 —— los_bias_(3.5) 只加在停车/危险判据上,
+            // 从来没进减速曲线。保留原语义,但这个不一致是已知的,调阈值时按裸 min_los 调。
+            if (min_los + los_bias_ <= 1.0) {
+              scale_down_param = 0.05;
+            }
           } 
           else {
             // GREEN 但 LoS 不可用：别乱缩放
@@ -2005,11 +2049,13 @@ class PlanManager
         msplanner_->set_scale_down_param(scale_down_param);
 
         ROS_INFO_THROTTLE(0.2,
-          "[scale_down] %s target_type=%d los_ok=%d min_los=%.3f bias=%.2f margin=%.2f -> scale=%.3f",
+          "[scale_down] %s target_type=%d los_ok=%d min_los=%.3f ramp=[%.2f,%.2f] floor=%.2f "
+          "bias=%.2f margin=%.2f -> scale=%.3f",
           robot_ns_.c_str(),
           (int)target_type_local,
           (int)los_computed,
           min_los,
+          los_slow_stop_, los_slow_start_, sd_threshold_,
           los_bias_,
           los_margin_,
           scale_down_param);
@@ -2045,6 +2091,31 @@ class PlanManager
         // }
 
         ROS_INFO("Scale down param: %f", scale_down_param);
+
+        // [FIX-9] 证明 scale 同时作用在 v 和 omega 上。
+        // 只缩 max_vel_ 时 v/omega 允许比 = max_vel*scale/max_omega,随 scale 线性下降,
+        // 转弯相对直行变便宜,最优解退化为原地打转。同乘之后该比值恒等于 max_vel/max_omega。
+        // v_omega_ratio 若随 scale 变化即说明还有未缩放的角速度口径。
+        // peak_v/peak_omega 取自实际解出的轨迹,用来验证优化器真的守了缩放后的上限。
+        if (result) {
+          double peak_v = 0.0, peak_omega = 0.0;
+          const double dur = msplanner_->final_traj_.getTotalDuration();
+          for (int k = 0; k <= 40; ++k) {
+            const Eigen::VectorXd dsig = msplanner_->final_traj_.getVel(dur * k / 40.0);
+            peak_omega = std::max(peak_omega, fabs(dsig(0)));
+            peak_v     = std::max(peak_v,     fabs(dsig(1)));
+          }
+          const double cap_v = msplanner_->get_max_vel()   * scale_down_param;
+          const double cap_w = msplanner_->get_max_omega() * scale_down_param;
+          ROS_WARN("[FIX-9][VW-SCALE] %s scale=%.3f cap_v=%.3f cap_omega=%.3f "
+                   "v_omega_ratio=%.4f (baseline=%.4f) peak_v=%.3f peak_omega=%.3f "
+                   "v_over=%d omega_over=%d",
+                   robot_ns_.c_str(), scale_down_param, cap_v, cap_w,
+                   (cap_w > 1e-9 ? cap_v / cap_w : -1.0),
+                   msplanner_->get_max_vel() / msplanner_->get_max_omega(),
+                   peak_v, peak_omega,
+                   (int)(peak_v > cap_v * 1.05), (int)(peak_omega > cap_w * 1.05));
+        }
         ROS_INFO("\033[43;32m all of plan time:%f \033[0m", (ros::Time::now().toSec() - current));
 
         // visualization

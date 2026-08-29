@@ -222,6 +222,9 @@ public:
     inline double get_scale_down_param() {
         return scale_down_param_;
     }
+    // [FIX-9] 供 plan_manager 打印"缩放后的 v/omega 上限比"作为有效性证明。
+    inline double get_max_vel()   const { return config_.max_vel_; }
+    inline double get_max_omega() const { return config_.max_omega_; }
     // Obtain the current states of the other robots
     inline void set_other_robots_states(const std::vector<Eigen::Vector2d>& or_poses) {
         other_robots_poses_ = std::move(or_poses);

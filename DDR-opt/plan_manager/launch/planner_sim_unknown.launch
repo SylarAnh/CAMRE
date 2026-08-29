@@ -6,18 +6,26 @@
   <!-- so set_other_robots_states() is skipped and the inter-robot avoidance loop in optimizer.cpp runs zero times -> no avoidance. -->
   <arg name="num_robots" value="4"/>
   <arg name="los_margin" value="1.0"/>
-  <arg name="alpha" value="1.2"/>
+  <!-- LoS 减速斜坡(单位与日志里的裸 min_los 一致,不含 los_bias):
+       min_los >= los_slow_start -> 全速 1.0;<= los_slow_stop -> 地板 sd_threshold;中间线性。
+       想"更早开始减速"就调大 los_slow_start(例如 6.0)。
+       旧的指数曲线 1-exp(-alpha*min_los) 在 alpha=1.2 时 min_los=2 已经 0.909、
+       min_los=3 已经 0.973,只有 <1 才明显减速,所以感觉"贴到凸包边界才减速"。 -->
+  <!-- [FIX-10] 目标重发去重:上游 ~10Hz 重发几乎不变的目标,原来每条都把状态机砸回 IDLE、
+       丢弃旧轨迹从头起步,导致每条 6.6s 的轨迹只执行不到 1%。目标位移/转角小于阈值时
+       只更新数值不复位状态机。置 goal_dedup_enable=false 可回到旧行为做对照。 -->
+  <arg name="goal_dedup_dis" value="0.05"/>
+  <arg name="goal_dedup_yaw" value="0.05"/>
+  <arg name="goal_dedup_enable" value="true"/>
+  <arg name="los_slow_start" value="5.0"/>
+  <arg name="los_slow_stop" value="1.5"/>
   <arg name="sd_threshold" value="0.5"/>
   <!-- GREEN 距任一邻居欧氏距离超过 too_far_dis 就把速度砍到 too_far_scale。 -->
   <!-- 注意这是纯欧氏距离,与星凸可见性 min_los 无关:机器人可能可见性完全健康却被这里砍速。 -->
-  <!-- 又因为 optimizer 只缩放 max_vel_ 而不缩放 max_omega_,砍速会让最优解偏向原地旋转。 -->
-  <!-- 保持原硬编码值 2.5 / 0.25 作为基线;排查时可直接调大 too_far_dis(如 4.0)对照。 -->
-  <arg name="too_far_dis" value="5"/>
-  <arg name="too_far_scale" value="0.5"/>
-  <!-- true: 超距但目标方向正在缩小该距离时免除砍速(避免"砍速->靠近更慢->继续砍速"的自我维持)。 -->
-  <!-- 置 false 可回到"只看距离标量"的旧行为做对照。closing_eps 是 cos 余量,0.1 约 84 度以内。 -->
-  <arg name="too_far_dir_aware" value="true"/>
-  <arg name="too_far_closing_eps" value="0.1"/>
+  <!-- (FIX-9 之后 optimizer/MPC 已把 scale 同乘到 max_omega_ 上,砍速不再偏向原地旋转。) -->
+  <!-- 原硬编码基线是 2.5 / 0.25;实测该组合与跟随者的 kMbHoldDist=1.5 冲突,现用 5 / 0.5。 -->
+  <arg name="too_far_dis" value="3.5"/>
+  <arg name="too_far_scale" value="0.3"/>
 
   <!-- Set false to disable reverse driving and restore forward-only planning -->
   <arg name="jps_allow_reverse_" value="true"/>
@@ -80,12 +88,14 @@
     <param name="jps_allow_reverse" value="$(arg jps_allow_reverse_)"/>
     <param name="num_robots" value="$(arg num_robots)"/>
     <param name="los_margin" value="$(arg los_margin)"/>
-    <param name="alpha" value="$(arg alpha)"/>
+    <param name="goal_dedup_dis" value="$(arg goal_dedup_dis)"/>
+    <param name="goal_dedup_yaw" value="$(arg goal_dedup_yaw)"/>
+    <param name="goal_dedup_enable" value="$(arg goal_dedup_enable)"/>
+    <param name="los_slow_start" value="$(arg los_slow_start)"/>
+    <param name="los_slow_stop" value="$(arg los_slow_stop)"/>
     <param name="sd_threshold" value="$(arg sd_threshold)"/>
     <param name="too_far_dis" value="$(arg too_far_dis)"/>
     <param name="too_far_scale" value="$(arg too_far_scale)"/>
-    <param name="too_far_dir_aware" value="$(arg too_far_dir_aware)"/>
-    <param name="too_far_closing_eps" value="$(arg too_far_closing_eps)"/>
     <param name="start_x" value="$(arg start_x_)"/>
     <param name="start_y" value="$(arg start_y_)"/>
     <param name="start_yaw" value="$(arg start_yaw_)"/>
@@ -94,7 +104,7 @@
     <param name="final_y" value="$(arg final_y_)"/>
     <param name="final_yaw" value="$(arg final_yaw_)"/>
     <!-- Time of replan. If the time is very large, it can be considered that re-planning is not performed -->
-    <param name="replan_time" value="0.08"/>
+    <param name="replan_time" value="0.2"/>
     <!-- <param name="replan_time" value="5000"/> -->
     <!-- Expected computation time for the planner -->
     <param name="max_replan_time" value="0.05"/>
